@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>POS Cerdik — Dashboard</title>
+  <link rel="icon" href="img/logo.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <form id="login" class="login" hidden>
+    <img src="img/logo.png" alt="Cerdik Digital">
+    <h1>Masuk ke POS Cerdik</h1>
+    <label>Nomor telepon <input name="phone" inputmode="tel" autocomplete="username" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert"></p>
+    <button class="primary">Masuk</button>
+  </form>
+
+  <div id="app" hidden>
+    <aside id="sidebar">
+      <div class="brand"><img src="img/logo.png" alt="Cerdik Digital"><span>POS Cerdik</span></div>
+      <p class="menu-title">MENU</p>
+      <nav>
+        <a href="#kasir">⊕ Kasir</a>
+        <a href="#dashboard">▦ Dashboard</a>
+        <a href="#transaksi">☰ Transaksi</a>
+        <a href="#produk">◫ Produk</a>
+        <a href="#laporan">⎙ Laporan</a>
+        <a href="#pengguna">☺ Pengguna</a>
+      </nav>
+      <p id="who"></p>
+      <button id="logout" class="ghost">Keluar</button>
+    </aside>
+    <div id="backdrop"></div>
+
+    <main>
+      <header>
+        <button id="menu" class="ghost" aria-label="Buka menu">☰</button>
+        <h1 id="title">Dashboard</h1>
+        <span id="live" class="live">● Menghubungkan…</span>
+        <button type="button" class="ghost" data-theme-toggle></button>
+      </header>
+
+      <div id="filters" class="filters">
+        <label>Periode
+          <select id="range">
+            <option value="today">Hari ini</option>
+            <option value="7">7 hari terakhir</option>
+            <option value="30" selected>30 hari terakhir</option>
+            <option value="90">90 hari terakhir</option>
+            <option value="year">Tahun ini</option>
+            <option value="custom">Pilih tanggal</option>
+          </select>
+        </label>
+        <label class="custom" hidden>Dari <input type="date" id="from"></label>
+        <label class="custom" hidden>Sampai <input type="date" id="to"></label>
+      </div>
+
+      <section id="page-kasir" class="page" hidden>
+        <div class="pos">
+          <div class="pos-menu">
+            <div class="toolbar">
+              <input id="pos-search" type="search" placeholder="Cari produk…" aria-label="Cari produk">
+              <button type="button" id="pos-settlement" class="ghost">Rekap hari ini</button>
+            </div>
+            <div id="pos-categories" class="chips"></div>
+            <div id="pos-products" class="pos-products"></div>
+          </div>
+          <form id="pos-form" class="card pos-cart">
+            <h2 id="pos-order-id">Keranjang kosong</h2>
+            <label>Jenis pesanan <select id="pos-type"></select></label>
+            <div class="two">
+              <label>Nama pelanggan <input id="pos-customer" required maxlength="80" autocomplete="off"></label>
+              <label id="pos-table-field">No. meja <input id="pos-table" type="number" min="1" max="999"></label>
+            </div>
+            <div id="pos-lines"></div>
+            <div id="pos-summary" class="pos-summary"></div>
+            <p id="pos-message" role="status"></p>
+            <div class="two">
+              <button type="button" id="pos-draft" class="ghost" disabled>Simpan draf</button>
+              <button type="button" id="pos-pay" class="primary" disabled>Pembayaran</button>
+            </div>
+            <button type="button" id="pos-clear" class="ghost" disabled>Ulangi</button>
+          </form>
+        </div>
+        <button type="button" id="pos-jump" class="primary" hidden></button>
+      </section>
+
+      <section id="page-dashboard" class="page" hidden>
+        <div id="kpis" class="kpis"></div>
+        <div class="grid">
+          <article class="card wide" id="c-monthly"></article>
+          <article class="card" id="c-status"></article>
+          <article class="card wide" id="c-trend"></article>
+          <article class="card" id="c-payment"></article>
+          <article class="card half" id="c-products"></article>
+          <article class="card half" id="c-hours"></article>
+          <article class="card half" id="c-category"></article>
+          <article class="card half" id="c-channel"></article>
+        </div>
+      </section>
+
+      <section id="page-transaksi" class="page" hidden>
+        <div class="toolbar">
+          <input id="search" type="search" placeholder="Cari pelanggan atau nomor order…" aria-label="Cari transaksi">
+          <select id="status-filter" aria-label="Status">
+            <option value="">Semua status</option>
+            <option value="paid">Lunas</option>
+            <option value="draft">Draf</option>
+            <option value="cancelled">Batal</option>
+            <option value="refunded">Refund</option>
+          </select>
+          <button id="export" class="ghost">Unduh CSV</button>
+        </div>
+        <div class="card"><div class="table-scroll" id="orders"></div></div>
+        <div class="pager"><button id="prev" class="ghost">‹ Sebelumnya</button><span id="page-info"></span><button id="next" class="ghost">Berikutnya ›</button></div>
+      </section>
+
+      <section id="page-produk" class="page" hidden>
+        <div class="toolbar">
+          <button id="add-product" class="primary">+ Tambah produk</button>
+          <button id="add-category" class="ghost">+ Kategori</button>
+        </div>
+        <div id="products" class="products"></div>
+      </section>
+
+      <section id="page-laporan" class="page" hidden>
+        <div class="toolbar">
+          <label>Jenis laporan
+            <select id="r-type">
+              <option value="daily">Harian</option>
+              <option value="weekly">Mingguan</option>
+              <option value="monthly" selected>Bulanan</option>
+              <option value="range">Rentang tanggal</option>
+            </select>
+          </label>
+          <label data-for="daily weekly">Tanggal <input type="date" id="r-date"></label>
+          <label data-for="monthly">Bulan <input type="month" id="r-month"></label>
+          <label data-for="range">Dari <input type="date" id="r-from"></label>
+          <label data-for="range">Sampai <input type="date" id="r-to"></label>
+          <button id="r-print" class="primary">⎙ Cetak A4 / Simpan PDF</button>
+        </div>
+        <div class="paper-scroll"><div id="report" class="paper"></div></div>
+      </section>
+
+      <section id="page-pengguna" class="page" hidden>
+        <div class="toolbar"><button id="add-user" class="primary">+ Tambah pengguna</button></div>
+        <div class="card"><div class="table-scroll" id="users"></div></div>
+        <div class="card access">
+          <h2>Hak akses</h2>
+          <div class="table-scroll"><table>
+            <thead><tr><th>Menu</th><th>Owner</th><th>Finance</th><th>Kasir</th></tr></thead>
+            <tbody>
+              <tr><td>Kasir di website</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Dashboard grafik (web)</td><td>✓</td><td>✓</td><td>–</td></tr>
+              <tr><td>Laporan keuangan (web)</td><td>✓</td><td>✓</td><td>–</td></tr>
+              <tr><td>Riwayat transaksi (web)</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Lihat produk (web)</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Tambah, ubah, hapus produk</td><td>✓</td><td>–</td><td>–</td></tr>
+              <tr><td>Transaksi, bayar, batal, refund (HP &amp; web)</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Kelola pengguna</td><td>✓</td><td>–</td><td>–</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="product-dialog">
+    <form id="product-form" method="dialog">
+      <h2>Produk</h2>
+      <label>Nama produk <input name="name" required maxlength="120"></label>
+      <label>Kategori <select name="category_id" required></select></label>
+      <div class="two">
+        <label>Harga toko (Rp) <input name="price" type="number" min="1" step="1" required></label>
+        <label>Harga ojek online (Rp) <input name="price_online" type="number" min="0" step="1" placeholder="Sama dengan toko"></label>
+      </div>
+      <label>Deskripsi <textarea name="description" rows="2" maxlength="500"></textarea></label>
+      <label>Foto (PNG/JPG/WEBP, maks 2 MB) <input name="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <label class="check"><input name="is_pinned" type="checkbox"> Tandai populer</label>
+      <label class="check"><input name="is_active" type="checkbox" checked> Tampilkan di aplikasi kasir</label>
+      <p class="error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="ghost" data-close>Batal</button>
+        <button class="primary" value="save">Simpan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="user-dialog">
+    <form id="user-form" method="dialog">
+      <h2>Pengguna</h2>
+      <label>Nama <input name="name" required maxlength="80" autocomplete="off"></label>
+      <label>Nomor telepon (untuk login) <input name="phone" inputmode="numeric" pattern="[0-9]{8,15}" required autocomplete="off"></label>
+      <label>Peran <select name="role"><option value="kasir">Kasir</option><option value="finance">Finance</option><option value="owner">Owner</option></select></label>
+      <label>Password <input name="password" type="password" minlength="6" autocomplete="new-password"></label>
+      <label class="check"><input name="is_active" type="checkbox" checked> Akun aktif</label>
+      <p class="error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="ghost" data-close-user>Batal</button>
+        <button class="primary">Simpan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pay-dialog">
+    <form id="pay-form" method="dialog" novalidate>
+      <h2>Pembayaran</h2>
+      <p class="pay-total">Total <b id="pay-total"></b></p>
+      <div id="pay-methods" class="chips"></div>
+      <div id="pay-cash">
+        <label>Uang diterima (Rp) <input name="amount" type="number" min="0" step="1" inputmode="numeric"></label>
+        <div id="pay-quick" class="chips"></div>
+        <p id="pay-change"></p>
+      </div>
+      <label id="pay-reference">Nomor referensi <input name="reference" maxlength="80"></label>
+      <p class="error" role="alert"></p>
+      <div class="actions">
+        <button type="button" id="pay-cancel" class="ghost">Batal</button>
+        <button id="pay-submit" class="primary">Bayar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="receipt-dialog">
+    <h2 id="receipt-title">Struk</h2>
+    <div id="receipt-body" class="receipt"></div>
+    <div class="actions">
+      <button type="button" id="receipt-close" class="ghost">Tutup</button>
+      <button type="button" id="receipt-do-print" class="primary">Cetak struk</button>
+    </div>
+  </dialog>
+
+  <div id="receipt-print" class="receipt"></div>
+  <div id="tooltip" role="status"></div>
+  <script src="charts.js"></script>
+  <script src="report.js"></script>
+  <script src="pos.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

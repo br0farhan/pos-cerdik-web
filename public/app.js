@@ -1,0 +1,549 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const { html } = Charts;
+  const rupiah = (n) => 'Rp ' + Math.round(n).toLocaleString('id-ID');
+  const count = (n) => Math.round(n).toLocaleString('id-ID');
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const STATUS = { paid: ['Lunas', 'var(--good)'], draft: ['Draf', 'var(--warn)'], cancelled: ['Batal', 'var(--critical)'], refunded: ['Refund', 'var(--serious)'] };
+  const PAYMENT = [['cash', 'Cash'], ['qris', 'QRIS'], ['debit', 'Debit'], ['credit', 'Credit'], ['transfer', 'Transfer']];
+  const CHANNELS = [
+    { name: 'Dine In', color: 'var(--s1)', match: (t) => t === 'dine in' },
+    { name: 'Take Away', color: 'var(--s2)', match: (t) => t === 'take away' },
+    { name: 'Ojek Online', color: 'var(--s3)', match: (t) => t.endsWith('food') },
+  ];
+
+  let token = localStorage.getItem('pos-token');
+  let orders = [];
+  let products = [];
+  let categories = [];
+  let profile = { merchant: {}, branch: {}, user: {} };
+  let users = [];
+  let editingUser = null;
+  // Menu per peran; server tetap memeriksa hak akses di setiap permintaan.
+  const MENUS = {
+    owner: ['dashboard', 'kasir', 'transaksi', 'produk', 'laporan', 'pengguna'],
+    finance: ['dashboard', 'transaksi', 'laporan'],
+    kasir: ['kasir', 'transaksi', 'produk'],
+  };
+  const ROLE_NAMES = { owner: 'Owner', finance: 'Finance', kasir: 'Kasir' };
+  const role = () => profile.user.role;
+  let events;
+  let page = 0;
+  let editing = null;
+  const tableMode = new Set();
+
+  async function api(path, options = {}) {
+    const response = await fetch('/api/v1/' + path, {
+      method: options.method || 'GET',
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+      body: options.body && JSON.stringify(options.body),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 401 && path !== 'login') logout();
+      throw new Error(result.message);
+    }
+    return result.data;
+  }
+
+  // ---------- Sesi ----------
+  function logout() {
+    // Data akun sebelumnya tidak boleh tersisa di layar.
+    orders = [];
+    products = [];
+    users = [];
+    profile = { merchant: {}, branch: {}, user: {} };
+    for (const id of ['kpis', 'orders', 'products', 'users', 'report', 'who']) $(id).replaceChildren();
+    for (const card of document.querySelectorAll('#page-dashboard .grid .card')) card.replaceChildren();
+    localStorage.removeItem('pos-token');
+    Pos.reset();
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    token = null;
+    events?.close();
+    $('app').hidden = true;
+    $('login').hidden = false;
+  }
+
+  $('login').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    form.querySelector('.error').textContent = '';
+    try {
+      const data = await api('login', { method: 'POST', body: { phone: form.phone.value, password: form.password.value } });
+      token = data.token;
+      localStorage.setItem('pos-token', token);
+      form.reset();
+      start();
+    } catch (error) {
+      form.querySelector('.error').textContent = error.message;
+    }
+  });
+  $('logout').addEventListener('click', async () => {
+    await api('logout', { method: 'POST' }).catch(() => {});
+    logout();
+    history.replaceState(null, '', location.pathname);
+  });
+
+  async function load() {
+    const [allOrders, allProducts, allCategories, merchant, branch, user] = await Promise.all(
+      ['orders/all', 'data/products?all=1', 'data/categories', 'data/merchant', 'data/branch', 'data/user'].map((path) => api(path)),
+    );
+    [orders, products, categories, profile] = [allOrders, allProducts, allCategories, { merchant, branch, user }];
+    users = user.role === 'owner' ? await api('users') : [];
+    render();
+  }
+
+  async function start() {
+    $('login').hidden = true;
+    $('app').hidden = false;
+    await load();
+    events?.close();
+    events = new EventSource('/api/v1/events?token=' + encodeURIComponent(token));
+    // Setiap perubahan dari HP atau website lain memuat ulang data.
+    let timer;
+    events.onmessage = () => {
+      clearTimeout(timer);
+      timer = setTimeout(load, 250);
+    };
+    let wasDown = false;
+    events.onopen = () => {
+      setLive(true);
+      if (wasDown) load();
+      wasDown = false;
+    };
+    events.onerror = () => {
+      wasDown = true;
+      setLive(false);
+      // Jika sesi dicabut oleh owner, api() akan mengeluarkan pengguna.
+      if (token) api('data/user').catch(() => {});
+    };
+  }
+
+  function setLive(on) {
+    $('live').textContent = on ? '● Terhubung langsung' : '● Terputus, mencoba lagi…';
+    $('live').classList.toggle('on', on);
+  }
+
+  // ---------- Periode ----------
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const parse = (s) => new Date(s + 'T00:00:00');
+  const dayOf = (o) => o.transaction_at.slice(0, 10);
+
+  function period() {
+    // Tengah malam, agar hitungan jumlah hari tidak bergeser.
+    const today = addDays(new Date(), 0);
+    const value = $('range').value;
+    let from = today;
+    let to = today;
+    if (value === 'year') from = new Date(today.getFullYear(), 0, 1);
+    else if (value === 'custom') {
+      from = parse($('from').value || iso(addDays(today, -29)));
+      to = parse($('to').value || iso(today));
+      if (from > to) [from, to] = [to, from];
+    } else if (value !== 'today') from = addDays(today, 1 - Number(value));
+    return { from, to, days: Math.round((to - from) / 86400000) + 1 };
+  }
+
+  const inRange = (from, to) => orders.filter((o) => dayOf(o) >= iso(from) && dayOf(o) <= iso(to));
+  const paidOnly = (list) => list.filter((o) => o.status === 'paid');
+  const total = (list) => list.reduce((t, o) => t + o.total_amount, 0);
+  const qty = (list) => list.reduce((t, o) => t + o.details.reduce((n, d) => n + d.qty, 0), 0);
+
+  // ---------- Dashboard ----------
+  function chartCard(id, title, subtitle, draw, head, rows, legendItems) {
+    const card = $(id);
+    const asTable = tableMode.has(id);
+    const toggle = html('button', { className: 'ghost', type: 'button', textContent: asTable ? 'Grafik' : 'Tabel' });
+    toggle.onclick = () => {
+      tableMode[asTable ? 'delete' : 'add'](id);
+      renderDashboard();
+    };
+    const body = html('div');
+    card.replaceChildren(
+      html('div', { className: 'card-head' }, html('div', {}, html('h2', { textContent: title }), html('p', { className: 'sub', textContent: subtitle })), toggle),
+    );
+    if (legendItems && !asTable) card.append(Charts.legend(legendItems));
+    card.append(body);
+    if (asTable) body.append(Charts.table(head, rows));
+    else draw(body);
+  }
+
+  function kpi(label, value, current, previous) {
+    const note = html('small');
+    if (previous) {
+      const change = ((current - previous) / previous) * 100;
+      note.append(html('span', { className: change >= 0 ? 'up' : 'down', textContent: `${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(1)}%` }), ' dari periode sebelumnya');
+    } else note.textContent = 'Tidak ada pembanding';
+    return html('article', { className: 'card kpi' }, html('span', { textContent: label }), html('b', { textContent: value }), note);
+  }
+
+  function renderDashboard() {
+    const { from, to, days } = period();
+    const list = inRange(from, to);
+    const paid = paidOnly(list);
+    const before = paidOnly(inRange(addDays(from, -days), addDays(from, -1)));
+    const average = (l) => (l.length ? total(l) / l.length : 0);
+    const label = `${from.toLocaleDateString('id-ID', { dateStyle: 'medium' })} – ${to.toLocaleDateString('id-ID', { dateStyle: 'medium' })}`;
+
+    $('kpis').replaceChildren(
+      kpi('Total penjualan', rupiah(total(paid)), total(paid), total(before)),
+      kpi('Transaksi lunas', count(paid.length), paid.length, before.length),
+      kpi('Rata-rata per transaksi', rupiah(average(paid)), average(paid), average(before)),
+      kpi('Item terjual', count(qty(paid)), qty(paid), qty(before)),
+    );
+
+    // Bulanan selalu satu tahun penuh agar tren terlihat.
+    const year = to.getFullYear();
+    const monthly = CHANNELS.map((channel) => ({
+      ...channel,
+      values: MONTHS.map((_, m) =>
+        total(paidOnly(orders).filter((o) => dayOf(o).startsWith(`${year}-${String(m + 1).padStart(2, '0')}`) && channel.match(o.order_type))),
+      ),
+    }));
+    chartCard('c-monthly', `Grafik penjualan bulanan ${year}`, 'Per jenis pesanan, setahun penuh', (box) => Charts.columns(box, { labels: MONTHS, series: monthly, format: rupiah }),
+      ['Bulan', ...monthly.map((s) => s.name)], MONTHS.map((m, i) => [m, ...monthly.map((s) => rupiah(s.values[i]))]), monthly);
+
+    const statuses = Object.entries(STATUS).map(([key, [name, color]]) => ({ label: name, color, value: list.filter((o) => o.status === key).length }));
+    chartCard('c-status', 'Status transaksi', label, (box) => Charts.donut(box, { items: statuses, format: count, centerLabel: 'Total' }),
+      ['Status', 'Jumlah'], statuses.map((s) => [s.label, count(s.value)]));
+
+    const dates = Array.from({ length: days }, (_, i) => addDays(from, i));
+    const byDay = new Map();
+    for (const o of paid) byDay.set(dayOf(o), (byDay.get(dayOf(o)) || 0) + o.total_amount);
+    const dayValues = dates.map((d) => byDay.get(iso(d)) || 0);
+    const dayLabels = dates.map((d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`);
+    chartCard('c-trend', 'Tren penjualan harian', label, (box) => Charts.line(box, { labels: dayLabels, values: dayValues, color: 'var(--s1)', name: 'Penjualan', format: rupiah }),
+      ['Tanggal', 'Penjualan'], dayLabels.map((d, i) => [d, rupiah(dayValues[i])]));
+
+    const payments = PAYMENT.map(([key, name], i) => ({ label: name, color: `var(--s${i + 1})`, value: total(paid.filter((o) => o.payment_method === key)) }));
+    chartCard('c-payment', 'Metode pembayaran', 'Berdasarkan nilai penjualan', (box) => Charts.donut(box, { items: payments, format: rupiah, centerLabel: 'Total (Rp)' }),
+      ['Metode', 'Nilai'], payments.map((p) => [p.label, rupiah(p.value)]));
+
+    const sold = new Map();
+    const perCategory = new Map();
+    const categoryOf = new Map(products.map((p) => [p.id, p.category.name]));
+    for (const o of paid) {
+      for (const d of o.details) {
+        const item = sold.get(d.product_snapshot.name) || { label: d.product_snapshot.name, value: 0, money: 0 };
+        item.value += d.qty;
+        item.money += d.subtotal;
+        sold.set(item.label, item);
+        const category = categoryOf.get(d.product_id) || 'Lainnya';
+        perCategory.set(category, (perCategory.get(category) || 0) + d.subtotal);
+      }
+    }
+    const best = [...sold.values()].sort((a, b) => b.value - a.value).slice(0, 8).map((i) => ({ ...i, extra: rupiah(i.money) }));
+    chartCard('c-products', 'Produk terlaris', 'Jumlah porsi terjual', (box) => Charts.bars(box, { items: best, color: 'var(--s1)', format: (n) => count(n) + ' terjual' }),
+      ['Produk', 'Terjual', 'Nilai'], best.map((i) => [i.label, count(i.value), i.extra]));
+
+    const hours = Array.from({ length: 24 }, (_, h) => paid.filter((o) => Number(o.transaction_at.slice(11, 13)) === h).length);
+    const used = hours.map((v, h) => (v ? h : null)).filter((h) => h !== null);
+    const first = used.length ? Math.min(...used, 8) : 8;
+    const last = used.length ? Math.max(...used, 21) : 21;
+    const hourLabels = Array.from({ length: last - first + 1 }, (_, i) => String(first + i).padStart(2, '0'));
+    const hourValues = hours.slice(first, last + 1);
+    chartCard('c-hours', 'Jam ramai', 'Jumlah transaksi lunas per jam', (box) => Charts.columns(box, { labels: hourLabels, series: [{ name: 'Transaksi', color: 'var(--s1)', values: hourValues }], format: count }),
+      ['Jam', 'Transaksi'], hourLabels.map((h, i) => [h + ':00', count(hourValues[i])]));
+
+    const categoryItems = [...perCategory].map(([name, value]) => ({ label: name, value })).sort((a, b) => b.value - a.value);
+    chartCard('c-category', 'Penjualan per kategori', label, (box) => Charts.bars(box, { items: categoryItems, color: 'var(--s1)', format: rupiah }),
+      ['Kategori', 'Nilai'], categoryItems.map((i) => [i.label, rupiah(i.value)]));
+
+    const types = ['dine in', 'take away', 'go food', 'grab food', 'shopee food'];
+    const typeItems = types.map((t) => ({ label: t.replace(/\b\w/g, (c) => c.toUpperCase()), value: total(paid.filter((o) => o.order_type === t)) })).sort((a, b) => b.value - a.value).filter((i) => i.value);
+    chartCard('c-channel', 'Penjualan per jenis pesanan', label, (box) => Charts.bars(box, { items: typeItems, color: 'var(--s1)', format: rupiah }),
+      ['Jenis', 'Nilai'], typeItems.map((i) => [i.label, rupiah(i.value)]));
+  }
+
+  // ---------- Transaksi ----------
+  function filteredOrders() {
+    const { from, to } = period();
+    const query = $('search').value.trim().toLowerCase();
+    const status = $('status-filter').value;
+    return inRange(from, to).filter((o) => (!status || o.status === status) && (!query || `${o.customer_name} ${o.local_app_id}`.toLowerCase().includes(query)));
+  }
+
+  const itemsText = (o) => o.details.map((d) => `${d.qty}× ${d.product_snapshot.name}`).join(', ');
+
+  const canSell = () => role() === 'owner' || role() === 'kasir';
+
+  function orderActions(order) {
+    const button = (label, action) => {
+      const node = html('button', { type: 'button', className: 'ghost small', textContent: label });
+      node.onclick = action;
+      return node;
+    };
+    const stop = async (status, label) => {
+      const reason = prompt(`Alasan ${label} ${order.local_app_id}:`);
+      if (!reason?.trim()) return;
+      try {
+        await api('update-transaction-status/' + status, { method: 'POST', body: { local_app_id: order.local_app_id, reason } });
+        await load();
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+    const actions = [button('Struk', () => Pos.receipt(order))];
+    if (order.status === 'draft') actions.unshift(button('Bayar', () => Pos.pay(order)), button('Batal', () => stop('cancelled', 'pembatalan')));
+    if (order.status === 'paid') actions.push(button('Refund', () => stop('refunded', 'refund')));
+    return html('div', { className: 'actions' }, ...actions);
+  }
+
+  function renderOrders() {
+    Pos.render({ products, categories, orders, ...profile });
+    const list = filteredOrders();
+    const size = 20;
+    const pages = Math.max(1, Math.ceil(list.length / size));
+    page = Math.min(page, pages - 1);
+    const head = ['Waktu', 'No. order', 'Pelanggan', 'Jenis', 'Item', 'Pembayaran', 'Status', 'Total'];
+    const rows = list.slice(page * size, (page + 1) * size).map((o) => {
+      const [name] = STATUS[o.status] || [o.status];
+      const cells = [o.transaction_at.replace('T', ' ').slice(0, 16), o.local_app_id, o.customer_name, o.order_type, itemsText(o), o.payment_method || '–'].map((v) => html('td', { textContent: v }));
+      cells[4].style.cssText = 'max-width:280px;overflow:hidden;text-overflow:ellipsis';
+      cells[4].title = itemsText(o);
+      cells.push(html('td', {}, html('span', { className: 'badge ' + (STATUS[o.status] ? o.status : ''), textContent: name })));
+      cells.push(html('td', { className: 'num', textContent: rupiah(o.total_amount) }));
+      if (canSell()) cells.push(html('td', {}, orderActions(o)));
+      return html('tr', {}, ...cells);
+    });
+    $('orders').replaceChildren(
+      rows.length
+        ? html('table', {}, html('thead', {}, html('tr', {}, ...[...head, ...(canSell() ? ['Aksi'] : [])].map((h) => html('th', { textContent: h, className: h === 'Total' ? 'num' : '' })))), html('tbody', {}, ...rows))
+        : html('p', { className: 'empty', textContent: 'Tidak ada transaksi.' }),
+    );
+    $('page-info').textContent = `Halaman ${page + 1} dari ${pages} · ${count(list.length)} transaksi`;
+    $('prev').disabled = page === 0;
+    $('next').disabled = page >= pages - 1;
+  }
+
+  $('export').addEventListener('click', () => {
+    // Awalan petik mencegah teks dijalankan sebagai rumus di Excel.
+    const safe = (v) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
+    const rows = [['Waktu', 'No. order', 'Pelanggan', 'Jenis', 'Item', 'Pembayaran', 'Status', 'Total']].concat(
+      filteredOrders().map((o) => [o.transaction_at, o.local_app_id, o.customer_name, o.order_type, itemsText(o), o.payment_method, o.status, o.total_amount]),
+    );
+    const blob = new Blob(['﻿' + rows.map((r) => r.map(safe).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const link = html('a', { href: URL.createObjectURL(blob), download: 'transaksi.csv' });
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
+
+  // ---------- Produk ----------
+  const photoUrl = (photo) => (photo.startsWith('assets/') ? 'img/products/' + photo.split('/').pop() : photo);
+
+  function renderProducts() {
+    $('products').replaceChildren(
+      ...products.map((p) => {
+        const image = p.photo ? html('img', { src: photoUrl(p.photo), alt: '', loading: 'lazy' }) : html('div', { className: 'noimg' });
+        const edit = html('button', { className: 'ghost', textContent: 'Ubah' });
+        const remove = html('button', { className: 'ghost', textContent: 'Hapus' });
+        edit.onclick = () => openProduct(p);
+        remove.onclick = async () => {
+          if (!confirm(`Hapus produk "${p.name}"?`)) return;
+          try {
+            await api('products/' + p.id, { method: 'DELETE' });
+            await load();
+          } catch (error) {
+            alert(error.message);
+          }
+        };
+        return html(
+          'article',
+          { className: 'product' + (p.is_active ? '' : ' inactive') },
+          image,
+          html('div', { className: 'body' }, html('strong', { textContent: p.name }), html('small', { textContent: p.category.name + (p.is_active ? '' : ' · disembunyikan') }), html('span', { textContent: rupiah(p.price) })),
+          ...(role() === 'owner' ? [html('div', { className: 'actions' }, edit, remove)] : []),
+        );
+      }),
+    );
+  }
+
+  function openProduct(product) {
+    editing = product;
+    const form = $('product-form');
+    form.reset();
+    form.querySelector('.error').textContent = '';
+    form.querySelector('h2').textContent = product ? 'Ubah produk' : 'Tambah produk';
+    form.category_id.replaceChildren(...categories.map((c) => html('option', { value: c.id, textContent: c.name })));
+    if (product) {
+      form.elements.name.value = product.name;
+      form.category_id.value = product.category.id;
+      form.price.value = product.price;
+      form.price_online.value = product.price_go_food;
+      form.description.value = product.description || '';
+      form.is_pinned.checked = product.is_pinned;
+      form.is_active.checked = product.is_active;
+    }
+    $('product-dialog').showModal();
+  }
+
+  const readFile = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+  $('product-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const error = form.querySelector('.error');
+    const file = form.photo.files[0];
+    error.textContent = '';
+    if (file && file.size > 2 * 1024 * 1024) return (error.textContent = 'Ukuran foto maksimal 2 MB');
+    try {
+      const body = {
+        name: form.elements.name.value,
+        category_id: form.category_id.value,
+        price: form.price.value,
+        price_online: form.price_online.value,
+        description: form.description.value,
+        is_pinned: form.is_pinned.checked,
+        is_active: form.is_active.checked,
+        ...(file && { photo_data: await readFile(file) }),
+      };
+      await api(editing ? 'products/' + editing.id : 'products', { method: editing ? 'PUT' : 'POST', body });
+      $('product-dialog').close();
+      await load();
+    } catch (e) {
+      error.textContent = e.message;
+    }
+  });
+  document.querySelector('[data-close]').onclick = () => $('product-dialog').close();
+  $('add-product').onclick = () => openProduct(null);
+  $('add-category').onclick = async () => {
+    const name = prompt('Nama kategori baru');
+    if (!name?.trim()) return;
+    try {
+      await api('categories', { method: 'POST', body: { name } });
+      await load();
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+
+  // ---------- Pengguna (khusus owner) ----------
+  function renderUsers() {
+    const rows = users.map((u) => {
+      const edit = html('button', { className: 'ghost', textContent: 'Ubah' });
+      const remove = html('button', { className: 'ghost', textContent: 'Hapus', disabled: u.id === profile.user.id });
+      edit.onclick = () => openUser(u);
+      remove.onclick = async () => {
+        if (!confirm(`Hapus pengguna "${u.name}"?`)) return;
+        try {
+          await api('users/' + u.id, { method: 'DELETE' });
+          await load();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+      return html(
+        'tr',
+        {},
+        ...[u.name, u.phone, ROLE_NAMES[u.role], u.is_active ? 'Aktif' : 'Nonaktif'].map((v) => html('td', { textContent: v })),
+        html('td', {}, html('div', { className: 'actions' }, edit, remove)),
+      );
+    });
+    $('users').replaceChildren(
+      html('table', {}, html('thead', {}, html('tr', {}, ...['Nama', 'Nomor telepon', 'Peran', 'Status', ''].map((h) => html('th', { textContent: h })))), html('tbody', {}, ...rows)),
+    );
+  }
+
+  function openUser(user) {
+    editingUser = user;
+    const form = $('user-form');
+    form.reset();
+    form.querySelector('.error').textContent = '';
+    form.querySelector('h2').textContent = user ? 'Ubah pengguna' : 'Tambah pengguna';
+    form.password.required = !user;
+    form.password.placeholder = user ? 'Kosongkan jika tidak diganti' : 'Minimal 6 karakter';
+    if (user) {
+      form.elements.name.value = user.name;
+      form.phone.value = user.phone;
+      form.elements.role.value = user.role;
+      form.is_active.checked = user.is_active;
+    }
+    $('user-dialog').showModal();
+  }
+
+  $('user-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const body = {
+      name: form.elements.name.value,
+      phone: form.phone.value,
+      role: form.elements.role.value,
+      password: form.password.value,
+      is_active: form.is_active.checked,
+    };
+    try {
+      await api(editingUser ? 'users/' + editingUser.id : 'users', { method: editingUser ? 'PUT' : 'POST', body });
+      $('user-dialog').close();
+      await load();
+    } catch (error) {
+      form.querySelector('.error').textContent = error.message;
+    }
+  });
+  document.querySelector('[data-close-user]').onclick = () => $('user-dialog').close();
+  $('add-user').onclick = () => openUser(null);
+
+  // ---------- Navigasi & render ----------
+  const PAGES = { kasir: 'Kasir', dashboard: 'Dashboard', transaksi: 'Transaksi', produk: 'Produk', laporan: 'Laporan', pengguna: 'Pengguna' };
+  const allowed = () => MENUS[role()] || [];
+  const current = () => (allowed().includes(location.hash.slice(1)) ? location.hash.slice(1) : allowed()[0]);
+
+  function render() {
+    const name = current();
+    if (!name) return;
+    for (const link of document.querySelectorAll('nav a')) link.hidden = !allowed().includes(link.hash.slice(1));
+    $('who').replaceChildren(html('strong', { textContent: profile.user.name }), html('span', { textContent: ROLE_NAMES[role()] }));
+    for (const id of ['add-product', 'add-category']) $(id).hidden = role() !== 'owner';
+    for (const key of Object.keys(PAGES)) $('page-' + key).hidden = key !== name;
+    for (const link of document.querySelectorAll('nav a')) link.classList.toggle('active', link.hash === '#' + name);
+    $('title').textContent = PAGES[name];
+    $('filters').hidden = !['dashboard', 'transaksi'].includes(name);
+    document.title = 'POS Cerdik — ' + PAGES[name];
+    $('tooltip').style.display = 'none';
+    if (name === 'kasir') Pos.render({ products, categories, orders, ...profile });
+    else if (name === 'dashboard') renderDashboard();
+    else if (name === 'transaksi') renderOrders();
+    else if (name === 'produk') renderProducts();
+    else if (name === 'laporan') Report.render({ orders, ...profile });
+    else renderUsers();
+  }
+
+  addEventListener('hashchange', () => {
+    document.body.classList.remove('menu-open');
+    render();
+  });
+  $('menu').onclick = () => document.body.classList.add('menu-open');
+  $('backdrop').onclick = () => document.body.classList.remove('menu-open');
+  for (const id of ['range', 'from', 'to']) {
+    $(id).addEventListener('change', () => {
+      for (const field of document.querySelectorAll('.custom')) field.hidden = $('range').value !== 'custom';
+      page = 0;
+      render();
+    });
+  }
+  $('search').addEventListener('input', () => ((page = 0), renderOrders()));
+  $('status-filter').addEventListener('change', () => ((page = 0), renderOrders()));
+  $('prev').onclick = () => (page--, renderOrders());
+  $('next').onclick = () => (page++, renderOrders());
+
+  // Grafik digambar ulang saat lebar layar berubah.
+  let width = innerWidth;
+  let resizeTimer;
+  addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (innerWidth !== width && !$('app').hidden && current() === 'dashboard') renderDashboard();
+      width = innerWidth;
+    }, 200);
+  });
+
+  Pos.init({ api, reload: load });
+  if (token) start().catch(() => logout());
+  else logout();
+})();
