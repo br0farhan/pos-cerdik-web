@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { seed } = require('./seed');
 const auth = require('./auth');
+const tables = require('./tables');
 
 const PORT = Number(process.env.PORT || 8787);
 // HOST=127.0.0.1 membatasi akses hanya dari Mac ini (website + emulator).
@@ -20,6 +21,7 @@ const MAX_BODY = 4 * 1024 * 1024;
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 const db = fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : seed();
 auth.migrate(db);
+db.tables = db.tables || [];
 
 function save() {
   const tmp = DB_FILE + '.tmp';
@@ -113,6 +115,11 @@ function saveOrder(input) {
     order_type: text(input.order_type, 30),
     customer_name: text(input.customer_name, 80),
     table_no: num(input.table_no),
+    // Asal pesanan QR dan nomor HP tidak dikirim ulang oleh kasir, jadi dipertahankan.
+    source: old?.source || null,
+    customer_phone: old?.customer_phone || null,
+    pay_intent: old?.pay_intent || null,
+    call_cashier_at: old?.call_cashier_at || null,
     tax_percentage: num(input.tax_percentage),
     discount_percentage: num(input.discount_percentage),
     service_percentage: num(input.service_percentage),
@@ -252,6 +259,78 @@ function saveProduct(body, existing) {
   if (!existing) db.products.push(product);
 }
 
+// ---------- Pengaturan struk: pajak, service, ulasan Google Maps (owner) ----------
+function saveSettings(body) {
+  const merchant = db.merchant;
+  const percent = (value, label) => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > 100) throw new HttpError(422, `${label} harus bilangan bulat 0-100`);
+    return n;
+  };
+  const review = text(body.google_review_url, 500);
+  if (review && !/^https:\/\/[^\s]+$/.test(review)) throw new HttpError(422, 'Link Google Maps harus diawali https://');
+  const taxOn = Boolean(body.tax_feature);
+  const serviceOn = Boolean(body.service_feature);
+  const tax = percent(body.tax_percentage ?? 0, 'Persentase pajak');
+  // Service berupa nominal rupiah tetap per pesanan, bukan persen.
+  const service = Number(body.service_amount ?? 0);
+  if (!Number.isInteger(service) || service < 0 || service > 100000000) throw new HttpError(422, 'Service harus nominal rupiah bulat, tidak negatif');
+  if (taxOn && tax <= 0) throw new HttpError(422, 'Isi persentase pajak lebih dari 0 atau matikan pajak');
+  if (serviceOn && service <= 0) throw new HttpError(422, 'Isi nominal service lebih dari 0 atau matikan service');
+  const options = paymentOptions(body, merchant.payment_options);
+  Object.assign(merchant, {
+    payment_options: options,
+    tax_feature: taxOn,
+    tax_percentage: tax,
+    service_feature: serviceOn,
+    service_amount: service,
+    service_percentage: 0,
+    google_review_url: review,
+    // Aplikasi mobile memperbarui profil jika angka ini berbeda.
+    last_updated_at: auth.stamp(),
+  });
+  recomputeDrafts();
+}
+
+// Cara bayar yang ditawarkan ke pelanggan QR meja. Gateway belum tersedia (butuh akun penyedia).
+function paymentOptions(body, old = {}) {
+  const cashier = body.pay_cashier !== false;
+  const qrisOn = Boolean(body.pay_qris);
+  const vaOn = Boolean(body.pay_va);
+  let image = old.qris?.image || '';
+  if (body.remove_qris) image = '';
+  if (body.qris_photo_data) image = storePhoto(body.qris_photo_data);
+  if (qrisOn && !image) throw new HttpError(422, 'Unggah gambar QRIS atau matikan opsi QRIS');
+  const accounts = (Array.isArray(body.va_accounts) ? body.va_accounts : []).slice(0, 5).map((a) => ({
+    bank: text(a?.bank, 40),
+    number: text(a?.number, 30).replace(/[\s-]/g, ''),
+    name: text(a?.name, 80),
+  })).filter((a) => a.bank || a.number);
+  for (const a of accounts) {
+    if (!a.bank || !/^\d{5,30}$/.test(a.number)) throw new HttpError(422, 'Virtual account: isi nama bank dan nomor (5-30 angka)');
+  }
+  if (vaOn && !accounts.length) throw new HttpError(422, 'Isi minimal satu virtual account atau matikan opsinya');
+  if (!cashier && !qrisOn && !vaOn) throw new HttpError(422, 'Aktifkan minimal satu cara bayar');
+  return { cashier, qris: { enabled: qrisOn, image }, va: { enabled: vaOn, accounts } };
+}
+
+// Pesanan yang belum dibayar ikut pengaturan terbaru; yang sudah dibayar tidak diubah.
+function recomputeDrafts() {
+  const m = db.merchant;
+  const taxPct = m.tax_feature ? m.tax_percentage || 0 : 0;
+  const service = m.service_feature ? m.service_amount || 0 : 0;
+  // Draf lama dari aplikasi HP (bukan QR/web) tidak disentuh, karena HP menyimpan hitungannya sendiri.
+  for (const o of db.orders.filter((x) => x.status === 'draft' && (x.source === 'qr' || x.local_app_id.startsWith('WB')))) {
+    o.tax_percentage = taxPct;
+    o.tax_amount = Math.round((o.subtotal_amount * taxPct) / 100);
+    o.service_percentage = 0;
+    o.service_amount = service;
+    o.total_amount = o.subtotal_amount + o.tax_amount + o.service_amount - o.discount_amount;
+    o.net_amount = o.source === 'qr' ? o.total_amount : o.subtotal_amount - o.discount_amount + o.service_amount;
+    o.last_updated_at = now();
+  }
+}
+
 // ---------- Sesi & pengguna ----------
 const failures = new Map(); // alamat -> { count, until }
 
@@ -308,12 +387,47 @@ function saveUser(body, existing, actor) {
   if (signOut) revoke(existing.id);
 }
 
+// ---------- QR meja ----------
+const lanAddresses = () =>
+  Object.values(os.networkInterfaces())
+    .flat()
+    .filter((n) => n && n.family === 'IPv4' && !n.internal)
+    .map((n) => n.address);
+
+// Alamat yang ditanam di QR harus bisa dibuka dari HP pelanggan, jadi "localhost" diganti IP jaringan.
+function publicBase(req) {
+  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
+  const host = req.headers.host || `localhost:${PORT}`;
+  const [ip] = lanAddresses();
+  return /^(localhost|127\.0\.0\.1)(:|$)/.test(host) && ip && !HOST ? `http://${ip}:${PORT}` : `http://${host}`;
+}
+
+// Dipakai pelanggan tanpa login; aksesnya dibatasi token acak di QR.
+async function publicApi(req, res, route) {
+  const intent = /^public\/tables\/([a-f0-9]+)\/orders\/([\w-]+)\/pay$/.exec(route);
+  if (intent && req.method === 'POST') {
+    tables.payIntent(db, intent[1], intent[2], (await parseBody(req)) || {});
+    changed('orders');
+    return send(res, 200, 'Kasir sudah diberi tahu');
+  }
+  const match = /^public\/tables\/([a-f0-9]+)(\/orders)?$/.exec(route);
+  if (match && !match[2] && req.method === 'GET') return send(res, 200, 'OK', tables.menu(db, match[1]));
+  if (match && match[2] && req.method === 'POST') {
+    const body = await parseBody(req);
+    const order = tables.createOrder(db, match[1], body || {});
+    changed('orders');
+    return send(res, 200, 'Pesanan terkirim', { local_app_id: order.local_app_id, total_amount: order.total_amount });
+  }
+  throw new HttpError(404, 'Alamat API tidak ditemukan');
+}
+
 // ---------- API ----------
 async function api(req, res, url) {
   const route = url.pathname.replace(/^\/api\/v1\//, '').replace(/\/$/, '');
   const q = url.searchParams;
 
   if (route === 'login' && req.method === 'POST') return login(req, res);
+  if (route.startsWith('public/')) return publicApi(req, res, route);
 
   // EventSource tidak bisa mengirim header, jadi token lewat query khusus untuk /events.
   const token = (req.headers.authorization || '').replace(/^Bearer /, '') || (route === 'events' ? q.get('token') : '');
@@ -352,6 +466,10 @@ async function api(req, res, url) {
           .filter((p) => (q.get('all') === '1' || p.is_active) && (!category || p.category_id === category))
           .sort((a, b) => a.sort - b.sort);
         return send(res, 200, 'OK', list.map((p) => absolutePhoto(req, p)));
+      }
+      case 'tables': {
+        const base = publicBase(req);
+        return send(res, 200, 'OK', db.tables.map((t) => ({ id: t.id, number: t.number, url: `${base}/order.html?t=${t.token}` })));
       }
       case 'orders/all':
         return send(res, 200, 'OK', between(q));
@@ -396,6 +514,11 @@ async function api(req, res, url) {
       changed('orders');
       return send(res, 200, 'Status diperbarui');
     }
+    if (route === 'tables') {
+      tables.addTable(db, await parseBody(req));
+      changed('tables');
+      return send(res, 200, 'QR meja dibuat');
+    }
     if (route === 'users') {
       saveUser(await parseBody(req), null, user);
       changed('users');
@@ -413,6 +536,19 @@ async function api(req, res, url) {
       changed('products');
       return send(res, 200, 'Kategori ditambahkan');
     }
+  }
+
+  if (route === 'data/merchant' && req.method === 'PUT') {
+    saveSettings(await parseBody(req));
+    changed('settings');
+    return send(res, 200, 'Pengaturan disimpan', db.merchant);
+  }
+
+  const table = /^tables\/([\w-]+)$/.exec(route);
+  if (table && req.method === 'DELETE') {
+    tables.removeTable(db, table[1]);
+    changed('tables');
+    return send(res, 200, 'QR meja dihapus');
   }
 
   const account = /^users\/([\w-]+)$/.exec(route);
@@ -481,16 +617,14 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/uploads/')) return serveFile(res, UPLOAD_DIR, pathname.slice('/uploads/'.length));
     return serveFile(res, PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
   } catch (error) {
-    if (!(error instanceof HttpError)) console.error(error);
-    if (!res.headersSent) send(res, error.status || 500, error instanceof HttpError ? error.message : 'Terjadi kesalahan server');
+    const expected = error instanceof HttpError || error instanceof tables.OrderError;
+    if (!expected) console.error(error);
+    if (!res.headersSent) send(res, expected ? error.status : 500, expected ? error.message : 'Terjadi kesalahan server');
   }
 });
 
 server.listen(PORT, HOST, () => {
-  const ips = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((n) => n && n.family === 'IPv4' && !n.internal)
-    .map((n) => n.address);
+  const ips = lanAddresses();
   console.log(`POS Cerdik Web      : http://localhost:${PORT}`);
   console.log(`Emulator Android    : BASE_URL=http://10.0.2.2:${PORT}/api`);
   if (!HOST) for (const ip of ips) console.log(`HP satu Wi-Fi       : BASE_URL=http://${ip}:${PORT}/api`);

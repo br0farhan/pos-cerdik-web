@@ -25,10 +25,12 @@
       <nav>
         <a href="#kasir">⊕ Kasir</a>
         <a href="#dashboard">▦ Dashboard</a>
+        <a href="#meja">▣ QR Meja</a>
         <a href="#transaksi">☰ Transaksi</a>
         <a href="#produk">◫ Produk</a>
         <a href="#laporan">⎙ Laporan</a>
         <a href="#pengguna">☺ Pengguna</a>
+        <a href="#pengaturan">⚙ Pengaturan</a>
       </nav>
       <p id="who"></p>
       <button id="logout" class="ghost">Keluar</button>
@@ -40,8 +42,11 @@
         <button id="menu" class="ghost" aria-label="Buka menu">☰</button>
         <h1 id="title">Dashboard</h1>
         <span id="live" class="live">● Menghubungkan…</span>
+        <button type="button" id="sound" class="ghost"></button>
         <button type="button" class="ghost" data-theme-toggle></button>
       </header>
+
+      <div id="pay-alert" class="pay-alert" hidden role="alert"></div>
 
       <div id="filters" class="filters">
         <label>Periode
@@ -59,6 +64,10 @@
       </div>
 
       <section id="page-kasir" class="page" hidden>
+        <div id="pos-qr" class="card pos-qr" hidden>
+          <h2 id="pos-qr-title">Pesanan dari meja</h2>
+          <div id="pos-qr-list"></div>
+        </div>
         <div class="pos">
           <div class="pos-menu">
             <div class="toolbar">
@@ -86,6 +95,15 @@
           </form>
         </div>
         <button type="button" id="pos-jump" class="primary" hidden></button>
+      </section>
+
+      <section id="page-meja" class="page" hidden>
+        <form id="table-form" class="toolbar">
+          <label>Nomor meja <input id="table-number" type="number" min="1" max="999" required></label>
+          <button class="primary">+ Buat QR</button>
+        </form>
+        <p class="hint">Cetak QR lalu tempel di meja. HP pelanggan harus berada di jaringan (Wi-Fi) yang sama dengan server.</p>
+        <div id="tables" class="tables"></div>
       </section>
 
       <section id="page-dashboard" class="page" hidden>
@@ -145,6 +163,41 @@
         <div class="paper-scroll"><div id="report" class="paper"></div></div>
       </section>
 
+      <section id="page-pengaturan" class="page" hidden>
+        <form id="settings-form" class="card settings">
+          <h2>Pajak &amp; service pada struk</h2>
+          <p class="hint">Berlaku di aplikasi kasir HP, kasir website, struk cetak, dan pesanan QR meja. Aplikasi HP memakai pengaturan baru setelah sinkron atau login ulang.</p>
+          <div class="two">
+            <div>
+              <label class="check"><input name="tax_feature" type="checkbox"> Aktifkan pajak (PB)</label>
+              <label>Persentase pajak (%) <input name="tax_percentage" type="number" min="0" max="100" step="1"></label>
+            </div>
+            <div>
+              <label class="check"><input name="service_feature" type="checkbox"> Aktifkan service charge</label>
+              <label>Service per pesanan (Rp) <input name="service_amount" type="text" inputmode="numeric" autocomplete="off" placeholder="Rp 0"></label>
+            </div>
+          </div>
+          <h2>Cara bayar pelanggan (QR meja)</h2>
+          <p class="hint">Ditampilkan ke pelanggan setelah mengirim pesanan. Kasir tetap yang menandai pesanan lunas.</p>
+          <label class="check"><input name="pay_cashier" type="checkbox"> Bayar di kasir / panggil kasir</label>
+          <label class="check"><input name="pay_qris" type="checkbox"> QRIS (gambar QR dari Anda)</label>
+          <div class="pay-sub">
+            <img id="qris-preview" alt="QRIS" hidden>
+            <label>Gambar QRIS (PNG/JPG/WEBP, maks 2 MB) <input name="qris_photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+            <label class="check"><input name="remove_qris" type="checkbox"> Hapus gambar QRIS</label>
+          </div>
+          <label class="check"><input name="pay_va" type="checkbox"> Virtual account / transfer bank (diisi manual)</label>
+          <div class="pay-sub"><div id="va-list"></div><button type="button" id="va-add" class="ghost">+ Tambah rekening</button></div>
+          <label class="check"><input type="checkbox" disabled> Payment gateway (belum tersedia: butuh akun penyedia dan API key)</label>
+          <h2>Ulasan Google Maps</h2>
+          <p class="hint">Ditampilkan ke pelanggan QR meja sebelum membayar. Kosongkan untuk menyembunyikan.</p>
+          <label>Link ulasan Google Maps <input name="google_review_url" type="url" maxlength="500" placeholder="https://g.page/r/…/review"></label>
+          <p id="settings-preview" class="hint"></p>
+          <p id="settings-msg" class="error" role="alert"></p>
+          <div class="actions"><button class="primary">Simpan pengaturan</button></div>
+        </form>
+      </section>
+
       <section id="page-pengguna" class="page" hidden>
         <div class="toolbar"><button id="add-user" class="primary">+ Tambah pengguna</button></div>
         <div class="card"><div class="table-scroll" id="users"></div></div>
@@ -154,6 +207,7 @@
             <thead><tr><th>Menu</th><th>Owner</th><th>Finance</th><th>Kasir</th></tr></thead>
             <tbody>
               <tr><td>Kasir di website</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Buat &amp; hapus QR meja (web)</td><td>✓</td><td>–</td><td>✓</td></tr>
               <tr><td>Dashboard grafik (web)</td><td>✓</td><td>✓</td><td>–</td></tr>
               <tr><td>Laporan keuangan (web)</td><td>✓</td><td>✓</td><td>–</td></tr>
               <tr><td>Riwayat transaksi (web)</td><td>✓</td><td>✓</td><td>✓</td></tr>
@@ -236,6 +290,8 @@
   <div id="receipt-print" class="receipt"></div>
   <div id="tooltip" role="status"></div>
   <script src="charts.js"></script>
+  <script src="qr.js"></script>
+  <script src="sound.js"></script>
   <script src="report.js"></script>
   <script src="pos.js"></script>
   <script src="app.js"></script>

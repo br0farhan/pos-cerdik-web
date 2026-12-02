@@ -45,9 +45,10 @@ const Pos = (() => {
     const m = merchant();
     const percent = (name) => (m[name + '_feature'] ? m[name + '_percentage'] || 0 : 0);
     const part = (p) => Math.round((subtotal * p) / 100);
-    const t = { subtotal, taxPercentage: percent('tax'), servicePercentage: percent('service'), discountPercentage: percent('discount') };
+    const t = { subtotal, taxPercentage: percent('tax'), servicePercentage: 0, discountPercentage: percent('discount') };
     t.tax = part(t.taxPercentage);
-    t.service = part(t.servicePercentage);
+    // Service nominal rupiah tetap per pesanan; kosong jika keranjang kosong.
+    t.service = subtotal > 0 && m.service_feature ? m.service_amount || 0 : 0;
     t.discount = part(t.discountPercentage);
     t.total = subtotal + t.tax + t.service - t.discount;
     return t;
@@ -121,7 +122,7 @@ const Pos = (() => {
     $('pos-summary').replaceChildren(
       row('Subtotal', rupiah(t.subtotal)),
       ...(t.taxPercentage ? [row(`Pajak (${t.taxPercentage}%)`, rupiah(t.tax))] : []),
-      ...(t.servicePercentage ? [row(`Service (${t.servicePercentage}%)`, rupiah(t.service))] : []),
+      ...(t.service ? [row('Service', rupiah(t.service))] : []),
       ...(t.discountPercentage ? [row(`Diskon (${t.discountPercentage}%)`, '-' + rupiah(t.discount))] : []),
       row('Total', rupiah(t.total), true),
     );
@@ -304,6 +305,7 @@ const Pos = (() => {
       pair('No. Order', order.local_app_id),
       pair('Waktu', order.transaction_at.replace('T', ' ').slice(0, 16)),
       pair('Pelanggan', order.customer_name || '-'),
+      ...(order.customer_phone ? [pair('No. HP', order.customer_phone)] : []),
       pair('Tipe', title(order.order_type)),
       ...(order.table_no ? [pair('Meja', String(order.table_no))] : []),
       rule(),
@@ -320,6 +322,11 @@ const Pos = (() => {
       rule(),
       center(merchant().receipt_notes || ''),
     ]);
+  }
+
+  // QR meja, dicetak lewat printer struk yang sama.
+  function tableQr(table) {
+    showReceipt('QR Meja ' + table.number, [center('MEJA ' + table.number, true), Qr.svg(table.url), center('Pindai untuk memesan', true), center('Bayar di kasir')]);
   }
 
   // Rekap penjualan hari ini (pengganti "Print Settlement" di aplikasi).
@@ -387,5 +394,5 @@ const Pos = (() => {
     $('receipt-do-print').onclick = printReceipt;
   }
 
-  return { init, render, reset, pay, receipt };
+  return { init, render, reset, pay, receipt, tableQr };
 })();

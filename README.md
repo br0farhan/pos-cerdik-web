@@ -21,6 +21,20 @@ Buka http://localhost:8787.
 Ganti semua password bawaan lewat menu **Pengguna** (login sebagai owner).
 `POS_PHONE` dan `POS_PASSWORD` hanya berlaku saat akun owner pertama kali dibuat. Port lewat `PORT`.
 
+## Pesan lewat QR meja
+
+1. Masuk sebagai kasir atau owner, buka menu **QR Meja**, isi nomor meja, lalu **Buat QR** dan **Cetak**.
+2. Pelanggan memindai QR, memilih produk, mengisi nama (wajib) dan nomor HP (opsional), lalu mengirim pesanan.
+3. Pesanan muncul di halaman **Kasir** sebagai draf; kasir menekan **Bayar**.
+
+Website kasir berbunyi saat ada pesanan masuk dari QR meja atau aplikasi HP. Setelah halaman dimuat ulang,
+klik sekali di halaman agar browser mengizinkan suara; tombol 🔔 di kanan atas mematikan atau menyalakannya.
+
+HP pelanggan harus satu jaringan dengan server. Jika alamat di QR salah (misalnya Mac punya beberapa jaringan),
+jalankan dengan `PUBLIC_URL=http://<IP-Mac>:8787 node server.js`. Jika IP berubah, cetak ulang QR.
+QR tidak berlaku lagi setelah dihapus. Halaman pesanan tidak memakai login, jadi siapa pun yang memegang
+alamat QR dapat mengirim pesanan (maksimal 10 pesanan belum dibayar per meja).
+
 ## Menghubungkan aplikasi mobile
 
 Di proyek `pos-cerdik`, isi `.env.dev`, lalu jalankan ulang aplikasi dan login ulang:

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pesan di Meja</title>
+  <link rel="icon" href="img/logo.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <main class="order-page">
+    <header>
+      <h1 id="merchant">Pesan di Meja</h1>
+      <span id="table" class="badge"></span>
+    </header>
+    <p id="status" class="empty" role="status">Memuat menu…</p>
+
+    <form id="order-form" hidden>
+      <div id="categories" class="chips"></div>
+      <div id="menu-list" class="order-list"></div>
+      <div class="card">
+        <h2>Data pemesan</h2>
+        <label>Nama <input id="name" required maxlength="80" autocomplete="name"></label>
+        <label>Nomor HP (opsional) <input id="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="08…"></label>
+        <div id="summary" class="pos-summary"></div>
+        <p class="error" role="alert"></p>
+        <button id="send" class="primary" disabled>Kirim pesanan</button>
+      </div>
+    </form>
+
+    <div id="done" class="card" hidden>
+      <h2>Pesanan terkirim ✓</h2>
+      <p id="done-text"></p>
+      <div id="pay" hidden></div>
+      <button type="button" id="again" class="ghost">Pesan lagi</button>
+    </div>
+  </main>
+  <dialog id="review-dialog" class="review-dialog">
+    <h2>Sebelum membayar ⭐</h2>
+    <p>Bantu kami dengan memberi bintang dan ulasan di Google Maps. Hanya butuh satu menit.</p>
+    <a id="review-link" class="primary" href="#" target="_blank" rel="noopener noreferrer">⭐ Beri bintang &amp; ulasan</a>
+    <button type="button" id="review-skip" class="ghost">Lanjut ke pembayaran</button>
+  </dialog>
+  <script src="order.js"></script>
+</body>
+</html>

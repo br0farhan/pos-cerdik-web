@@ -9,6 +9,8 @@ const SESSION_DAYS = 30;
 
 // Siapa yang boleh memanggil apa. Rute yang tidak terdaftar hanya untuk owner.
 function allowedRoles(method, route) {
+  // QR meja dikelola kasir; alamatnya berisi token pemesanan, jadi finance tidak perlu melihatnya.
+  if (route === 'tables' || route.startsWith('tables/')) return CASHIER;
   if (method === 'GET') return route === 'users' ? OWNER : ALL;
   if (route === 'logout') return ALL;
   if (route === 'sync-transactions' || route.startsWith('update-transaction-status/')) return CASHIER;

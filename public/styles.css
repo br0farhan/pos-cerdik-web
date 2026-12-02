@@ -43,7 +43,7 @@
   --tooltip-bg: #ffffff;
 }
 [data-theme-toggle] { white-space: nowrap; }
-header [data-theme-toggle] { padding: 5px 10px; font-size: 12px; }
+header #sound, header [data-theme-toggle] { padding: 5px 10px; font-size: 12px; }
 
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
@@ -248,3 +248,60 @@ body.printing-receipt #receipt-print { display: block; width: 58mm; padding: 2mm
 @media print {
   body.printing-receipt > :not(#receipt-print) { display: none !important; }
 }
+
+/* ---------- QR meja ---------- */
+svg.qr { width: 100%; height: auto; }
+.hint { color: var(--muted); margin-bottom: 16px; }
+.tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+.table-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 10px; text-align: center; }
+.table-card a { color: var(--accent); }
+.table-card .actions { justify-content: center; }
+.card.pos-qr { margin-bottom: 16px; }
+.qr-order { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.qr-order > div:first-child { flex: 1 1 240px; }
+.qr-order small { display: block; color: var(--muted); }
+
+/* ---------- Halaman pelanggan ---------- */
+.order-page { max-width: 560px; margin: 0 auto; }
+.order-page .badge { color: var(--accent); }
+.order-page .card { display: grid; gap: 12px; }
+.order-list { display: grid; gap: 10px; margin-bottom: 16px; }
+.order-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.order-item img, .order-item .noimg { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: var(--line); }
+.order-item div > span { display: block; color: var(--muted); }
+.order-item input { grid-column: 1 / -1; }
+.order-item .qty button { width: auto; min-width: 32px; padding: 0 10px; }
+
+/* Pengaturan & ulasan Google Maps */
+.settings { max-width: 640px; }
+.settings h2 { margin-top: 8px; }
+a.primary { display: inline-block; padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: 600; text-align: center; }
+#review { margin: 12px 0; }
+
+.review-dialog { max-width: 360px; border: 0; border-radius: 16px; padding: 24px; text-align: center; }
+.review-dialog::backdrop { background: rgba(0, 0, 0, .5); }
+.review-dialog a.primary, .review-dialog button { display: block; width: 100%; margin-top: 12px; }
+
+/* Pembayaran pelanggan */
+.pay-sub { margin: 6px 0 14px 26px; display: grid; gap: 8px; }
+.pay-sub img, #qris-preview { max-width: 180px; border-radius: 8px; border: 1px solid var(--border, #ddd); }
+.va-row { display: grid; grid-template-columns: 1fr 1.4fr 1.2fr auto; gap: 8px; margin-bottom: 8px; }
+@media (max-width: 640px) { .va-row { grid-template-columns: 1fr; } }
+.pay-card { border: 1px solid var(--border, #ddd); border-radius: 12px; padding: 14px; margin: 10px 0; display: grid; gap: 8px; text-align: center; }
+.pay-card img.qris { max-width: 240px; width: 100%; margin: 0 auto; }
+.va-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; }
+.va-item div { display: grid; }
+.badge.call { background: #fde68a; color: #7c2d12; margin-left: 6px; }
+
+/* Pembayaran menunggu dicek: bar ringkas, ikut tema */
+.pay-alert { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; font-size: 13px; }
+.pay-alert.late { border-left-color: #dc2626; }
+.pay-head { display: flex; align-items: center; gap: 12px; }
+.pay-head .hint { margin: 0 0 0 auto; }
+.pay-list { margin-top: 6px; max-height: 168px; overflow-y: auto; border-top: 1px solid var(--line); }
+.pay-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 1fr 90px auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.pay-row:last-child { border-bottom: 0; }
+.pay-row .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.pay-timer { font-variant-numeric: tabular-nums; }
+.pay-timer.late { color: #ef4444; }
+@media (max-width: 640px) { .pay-row { grid-template-columns: 1fr auto; } .pay-head .hint { display: none; } }
