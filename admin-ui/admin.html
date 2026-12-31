@@ -71,17 +71,28 @@
         <dialog id="new-dialog" class="modal">
           <form id="new-tenant" class="stack">
             <h2>Tambah toko dan Owner</h2>
-            <p class="hint"><span id="new-free"></span> Minta Owner mengganti password setelah login pertama.</p>
+            <p class="hint">Minta Owner mengganti password setelah login pertama.</p>
             <div class="form-grid">
               <label>Nama toko <input name="name" required maxlength="80"></label>
               <label>Alamat (opsional) <input name="address" maxlength="200"></label>
               <label>Nama Owner <input name="owner_name" required maxlength="80"></label>
               <label>Nomor telepon Owner <input name="phone" inputmode="numeric" required pattern="\d{8,15}" maxlength="15"></label>
               <label>Password awal (min. 8) <input name="password" type="text" required minlength="8" autocomplete="off"></label>
+              <label>Paket <select name="plan"><option value="pro">Pro</option><option value="gratis">Gratis</option></select></label>
             </div>
             <p class="error" role="alert"></p>
             <div class="modal-actions"><button type="button" class="ghost" data-close>Batal</button><button class="primary">Simpan</button></div>
           </form>
+        </dialog>
+
+        <dialog id="accounts-dialog" class="modal">
+          <div class="stack">
+            <h2 id="accounts-title">Akun</h2>
+            <p class="hint">Password tersimpan terenkripsi sehingga tidak bisa dilihat, hanya diganti. Setelah diganti, akun tersebut keluar dari semua perangkat.</p>
+            <div id="accounts" class="store-list"></div>
+            <p id="accounts-note" class="error" role="alert"></p>
+            <div class="modal-actions"><button type="button" id="delete-store" class="ghost">Hapus toko</button><button type="button" class="ghost" data-close>Tutup</button></div>
+          </div>
         </dialog>
 
         <dialog id="extend-dialog" class="modal">

@@ -511,6 +511,41 @@ function saveUser(body, existing, actor) {
   if (signOut) revoke(existing.id);
 }
 
+// Panel Super Admin: akun tiap toko. Lewat memori toko supaya password lama langsung tidak berlaku.
+async function tenantAccounts(req, tenantId, userId, action) {
+  const me = await admin.requireSuper(req);
+  const body = req.method === 'POST' ? (await parseBody(req)) || {} : {};
+  await admin.requireTenant(tenantId);
+  return inTenant(tenantId, async () => {
+    const list = () => db.users.map(auth.publicUser);
+    if (req.method === 'GET' && !userId) return list();
+    const target = db.users.find((u) => u.id === userId);
+    if (req.method !== 'POST' || !target) throw new HttpError(404, 'Pengguna tidak ditemukan');
+    if (action === 'password') {
+      const password = String(body.password || '');
+      if (password.length < 8) throw new HttpError(422, 'Password minimal 8 karakter');
+      Object.assign(target, { password: auth.hashPassword(password), last_updated_at: auth.stamp() });
+      revoke(target.id);
+    } else {
+      // Toko tanpa Owner tidak bisa diurus siapa pun.
+      if (target.role === 'owner' && !db.users.some((u) => u !== target && u.role === 'owner' && u.is_active)) {
+        throw new HttpError(422, 'Ini satu-satunya Owner. Untuk menghapusnya, hapus tokonya.');
+      }
+      revoke(target.id);
+      db.users.splice(db.users.indexOf(target), 1);
+    }
+    await changed('users');
+    await admin.note(me.id, action === 'password' ? 'password_pengguna' : 'hapus_pengguna', tenantId, { ket: `${target.name} (${target.role})` });
+    return list();
+  });
+}
+
+// Toko yang sudah dihapus: buang salinan memorinya dan putus koneksi langsungnya.
+function forgetTenant(tenantId) {
+  opened.delete(tenantId);
+  for (const [res, client] of clients) if (client.tenantId === tenantId) res.end();
+}
+
 async function assertPhoneFree(phone) {
   const owner = await store.tenantOfPhone(text(phone, 20));
   if (owner && owner !== current().tenantId) throw new HttpError(422, 'Nomor telepon sudah dipakai');
@@ -850,8 +885,14 @@ const server = http.createServer(async (req, res) => {
       return preview[1] === 'custom.pdf' ? serveFile(res, DATA_DIR, 'panduan.pdf') : serveFile(res, GUIDE_DIR, preview[1]);
     }
     if (url.pathname.startsWith(`${ADMIN_PATH}/api/`)) {
+      const route = url.pathname.slice(`${ADMIN_PATH}/api/`.length);
+      const account = /^tenants\/([\w-]+)\/users(?:\/([\w-]+)\/(password|delete))?$/.exec(route);
+      if (account) return send(res, 200, 'OK', await tenantAccounts(req, account[1], account[2], account[3]));
       const body = req.method === 'POST' ? await parseBody(req) : {};
-      return send(res, 200, 'OK', await admin.handle(req, url.pathname.slice(`${ADMIN_PATH}/api/`.length), body || {}));
+      const data = await admin.handle(req, route, body || {});
+      const removed = /^tenants\/([\w-]+)\/delete$/.exec(route);
+      if (removed) forgetTenant(removed[1]);
+      return send(res, 200, 'OK', data);
     }
     if (req.method === 'GET' && url.pathname === '/api/public/pricing') return send(res, 200, 'OK', await admin.pricing());
     if (url.pathname.startsWith('/api/v1/')) return await api(req, res, url);

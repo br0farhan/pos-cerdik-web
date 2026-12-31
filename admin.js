@@ -129,8 +129,11 @@ async function createTenant(adminId, body) {
   if (!/^\d{8,15}$/.test(phone)) throw new AdminError(422, 'Nomor telepon harus 8-15 angka');
   if (password.length < 8) throw new AdminError(422, 'Password awal minimal 8 karakter');
   if (await store.tenantOfPhone(phone)) throw new AdminError(422, 'Nomor telepon sudah dipakai');
+  const plan = body.plan || 'pro';
+  if (!['pro', 'gratis'].includes(plan)) throw new AdminError(422, 'Pilih paket Pro atau Gratis');
 
-  const { free_days } = await pricing();
+  // Gratis = sama seperti toko tanpa masa coba.
+  const free_days = plan === 'gratis' ? 0 : (await pricing()).free_days;
   const id = `t-${crypto.randomUUID().slice(0, 8)}`;
   const user = auth.newUser({ name: owner, phone, role: 'owner', password });
   const merchant = {
@@ -156,7 +159,7 @@ async function createTenant(adminId, body) {
       [id, user.id, owner, phone, user.password, user.last_updated_at],
     );
     await client.query("INSERT INTO user_branches (tenant_id, user_id, branch_id) VALUES ($1,$2,'branch-1')", [id, user.id]);
-    await audit(client, adminId, 'tambah_toko', id, { owner, phone });
+    await audit(client, adminId, 'tambah_toko', id, { owner, phone, ket: free_days ? `Coba Pro ${free_days} hari` : 'Paket Gratis' });
   });
 }
 
@@ -210,6 +213,28 @@ async function change(adminId, tenantId, action, body) {
       await audit(client, adminId, action === 'suspend' ? 'bekukan' : 'aktifkan', tenantId, {});
     }
   });
+}
+
+// Menghapus toko beserta seluruh datanya. Nama toko harus diketik ulang. Catatan aktivitas dipertahankan.
+async function deleteTenant(adminId, tenantId, body) {
+  await store.transaction(pool, async (client) => {
+    const { rows } = await client.query('SELECT name FROM tenants WHERE id=$1 FOR UPDATE', [tenantId]);
+    if (!rows.length) throw new AdminError(404, 'Toko tidak ditemukan');
+    const { name } = rows[0];
+    if (String(body.name || '').trim() !== name.trim()) throw new AdminError(422, 'Nama toko tidak cocok, toko tidak dihapus');
+    // Anak dulu karena foreign key; order_items, user_branches, dan izin peran ikut terhapus (cascade).
+    for (const table of ['sessions', 'orders', 'dining_tables', 'products', 'categories', 'users', 'roles', 'branches', 'subscription_payments']) {
+      await client.query(`DELETE FROM ${table} WHERE tenant_id=$1`, [tenantId]);
+    }
+    await client.query('UPDATE audit_logs SET tenant_id=NULL WHERE tenant_id=$1', [tenantId]);
+    await client.query('DELETE FROM tenants WHERE id=$1', [tenantId]);
+    await audit(client, adminId, 'hapus_toko', null, { ket: name });
+  });
+}
+
+async function requireTenant(tenantId) {
+  const { rowCount } = await pool.query('SELECT 1 FROM tenants WHERE id=$1', [tenantId]);
+  if (!rowCount) throw new AdminError(404, 'Toko tidak ditemukan');
 }
 
 // Angka pemakaian seluruh sistem.
@@ -314,7 +339,8 @@ async function requireSuper(req) {
   return me;
 }
 
-const note = (adminId, action) => store.transaction(pool, (client) => audit(client, adminId, action, null, {}));
+const note = (adminId, action, tenantId = null, detail = {}) =>
+  store.transaction(pool, (client) => audit(client, adminId, action, tenantId, detail));
 
 async function handle(req, route, body) {
   const ip = clientIp(req);
@@ -343,6 +369,12 @@ async function handle(req, route, body) {
     await savePricing(me.id, body);
     return overview(me);
   }
+  const removal = /^tenants\/([\w-]+)\/delete$/.exec(route);
+  if (req.method === 'POST' && removal) {
+    superOnly();
+    await deleteTenant(me.id, removal[1], body);
+    return overview(me);
+  }
   const match = /^tenants\/([\w-]+)\/(extend|pro|gratis|suspend|activate)$/.exec(route);
   if (req.method === 'POST' && match) {
     if (match[2] !== 'extend') superOnly();
@@ -363,4 +395,4 @@ async function handle(req, route, body) {
   throw new AdminError(404, 'Alamat API tidak ditemukan');
 }
 
-module.exports = { AdminError, init, handle, subscription, record, pricing, requireSuper, note };
+module.exports = { AdminError, init, handle, subscription, record, pricing, requireSuper, requireTenant, note };

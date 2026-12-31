@@ -85,6 +85,56 @@
     $('extend-dialog').showModal();
   }
 
+  // Akun satu toko: lihat, ganti password, hapus. Hanya Super Admin.
+  async function openAccounts(t) {
+    const note = $('accounts-note');
+    note.textContent = '';
+    $('accounts-title').textContent = `Akun ${t.name}`;
+    $('accounts').replaceChildren(el('p', { className: 'empty', textContent: 'Memuat…' }));
+    $('delete-store').onclick = () => deleteStore(t);
+    $('accounts-dialog').showModal();
+
+    const load = async (route, body, done) => {
+      note.textContent = '';
+      try {
+        list(await api(`tenants/${t.id}/users${route}`, body));
+        if (done) {
+          note.textContent = done;
+          await refresh();
+        }
+      } catch (error) {
+        note.textContent = error.message;
+      }
+    };
+    const list = (users) => $('accounts').replaceChildren(...users.map((user) => {
+      const reset = el('button', { type: 'button', className: 'ghost', textContent: 'Ganti password' });
+      reset.onclick = () => {
+        const password = prompt(`Password baru untuk ${user.name} (min. 8 karakter)`);
+        if (password) load(`/${user.id}/password`, { password }, `Password ${user.name} diganti`);
+      };
+      const erase = el('button', { type: 'button', className: 'ghost', textContent: 'Hapus' });
+      erase.onclick = () => confirm(`Hapus akun ${user.name} (${user.phone})?`) && load(`/${user.id}/delete`, {}, `Akun ${user.name} dihapus`);
+      return el('article', { className: 'admin-row' },
+        el('div', {}, el('b', { textContent: user.name }), el('small', { textContent: `${user.phone} · ${ROLES[user.role] || user.role}` })),
+        el('span', { className: 'pill', textContent: user.is_active ? 'Aktif' : 'Nonaktif' }),
+        el('div', { className: 'row-actions' }, reset, erase));
+    }));
+    await load('');
+  }
+
+  async function deleteStore(t) {
+    const paid = latest.payments.some((p) => p.name === t.name) ? ' Riwayat pembayarannya ikut terhapus, jadi pendapatan langganan berkurang.' : '';
+    const name = prompt(`Hapus ${t.name} beserta semua akun, produk, dan pesanannya? Tidak bisa dikembalikan.${paid}\n\nKetik nama toko untuk melanjutkan:`);
+    if (name === null) return;
+    try {
+      render(await api(`tenants/${t.id}/delete`, { name }));
+      $('accounts-dialog').close();
+      $('message').textContent = `${t.name} dihapus`;
+    } catch (error) {
+      $('accounts-note').textContent = error.message;
+    }
+  }
+
   const STATES = { '': 'Semua', aktif: 'Aktif', tenggang: 'Tenggang', gratis: 'Gratis', dibekukan: 'Dibekukan' };
   let filter = '';
 
@@ -98,6 +148,8 @@
     const toggle = el('button', { type: 'button', className: 'ghost', textContent: frozen ? 'Aktifkan' : 'Bekukan' });
     toggle.onclick = () => act(t, frozen ? 'activate' : 'suspend', {},
       frozen ? `Aktifkan kembali ${t.name}?` : `Bekukan ${t.name}? Semua penggunanya tidak bisa memakai aplikasi.`);
+    const accounts = el('button', { type: 'button', className: 'ghost', textContent: 'Akun' });
+    accounts.onclick = () => openAccounts(t);
     const free = t.state === 'gratis';
     const unlimited = !free && t.days_left > 3650; // lebih dari 10 tahun dianggap tanpa batas
     const plan = el('button', { type: 'button', className: 'ghost', textContent: free ? 'Jadikan Pro' : 'Jadikan Gratis' });
@@ -112,7 +164,7 @@
       stat(left, free ? 'belum berlangganan' : unlimited ? 'sampai diubah ke Gratis' : `Pro s.d. ${date(t.paid_until)}`),
       stat(count(t.users), 'pengguna'),
       stat(count(t.orders), 'pesanan'),
-      el('div', { className: 'row-actions' }, ...(unlimited ? [] : [extend]), ...(isSuper() ? [...(frozen ? [] : [plan]), toggle] : [])));
+      el('div', { className: 'row-actions' }, ...(unlimited ? [] : [extend]), ...(isSuper() ? [accounts, ...(frozen ? [] : [plan]), toggle] : [])));
   }
 
   function renderTenants() {
@@ -135,7 +187,7 @@
   const MODULES = { ringkasan: 'Ringkasan', toko: 'Toko & masa aktif', pembayaran: 'Pembayaran', harga: 'Harga & paket', tim: 'Tim admin', aktivitas: 'Aktivitas', panduan: 'Buku panduan' };
   const SOURCES = { qr: 'QR meja', web: 'Kasir website', app: 'Aplikasi HP' };
   const ROLES = { owner: 'Owner', leader: 'Leader', manager: 'Manager', finance: 'Finance', kasir: 'Kasir', superadmin: 'Super Admin', admin: 'Admin' };
-  const ACTIONS = { tambah_admin: 'Tambah admin', nonaktifkan_admin: 'Nonaktifkan admin', aktifkan_admin: 'Aktifkan admin', password_admin: 'Ganti password admin', ubah_harga: 'Ubah harga', unggah_panduan: 'Unggah panduan', hapus_panduan: 'Hapus panduan', perpanjang: 'Perpanjang', jadikan_pro: 'Jadikan Pro', jadikan_gratis: 'Jadikan Gratis', tambah_toko: 'Tambah toko', ubah_tanggal: 'Ubah tanggal habis', bekukan: 'Bekukan toko', aktifkan: 'Aktifkan toko' };
+  const ACTIONS = { tambah_admin: 'Tambah admin', nonaktifkan_admin: 'Nonaktifkan admin', aktifkan_admin: 'Aktifkan admin', password_admin: 'Ganti password admin', ubah_harga: 'Ubah harga', unggah_panduan: 'Unggah panduan', hapus_panduan: 'Hapus panduan', perpanjang: 'Perpanjang', jadikan_pro: 'Jadikan Pro', jadikan_gratis: 'Jadikan Gratis', tambah_toko: 'Tambah toko', ubah_tanggal: 'Ubah tanggal habis', password_pengguna: 'Ganti password pengguna', hapus_pengguna: 'Hapus pengguna', hapus_toko: 'Hapus toko', bekukan: 'Bekukan toko', aktifkan: 'Aktifkan toko' };
   const count = (n) => Number(n).toLocaleString('id-ID');
   let latest = null;
 
@@ -191,6 +243,14 @@
   }
 
   const freeText = (days) => (Number(days) ? `Toko baru coba Pro ${days} hari` : 'Toko baru langsung paket Gratis');
+  // Tanpa masa coba, toko baru hanya bisa Gratis; Pro lewat Perpanjang.
+  function planOptions(days) {
+    const select = $('new-tenant').elements.plan;
+    const pro = select.options[0];
+    pro.textContent = days ? `Pro (coba ${days} hari)` : 'Pro (masa coba 0 hari, pakai Perpanjang)';
+    pro.disabled = !days;
+    if (!days) select.value = 'gratis';
+  }
   // Saran jumlah bayar dari harga per bulan; tetap bisa diganti (mis. diskon).
   function suggestAmount() {
     const { duration, unit, amount } = $('extend-form').elements;
@@ -205,7 +265,7 @@
 
   function renderPricing(pricing) {
     const form = $('pricing-form');
-    $('new-free').textContent = `${freeText(pricing.free_days)}.`;
+    planOptions(pricing.free_days);
     // Pembaruan otomatis tidak boleh menimpa isian yang sedang diketik.
     if (form.dataset.dirty) return;
     for (const key of ['price_month', 'free_days', 'whatsapp']) form.elements[key].value = pricing[key];
