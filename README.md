@@ -1,11 +1,14 @@
-# POS Cerdik Web
+# Cerdik Pos Web
 
-Server data + website dashboard untuk aplikasi mobile `pos-cerdik`. Butuh Node 18+, tanpa `npm install`.
+Server data + website dashboard untuk aplikasi mobile `pos-cerdik`. Butuh Node 18+ dan PostgreSQL 16.
 
 ## Menjalankan
 
 ```bash
-node server.js
+npm install
+brew services run postgresql@16
+npm run migrate   # sekali saja: membuat database dan memindahkan data/db.json
+npm start
 ```
 
 Buka http://localhost:8787.
@@ -20,6 +23,36 @@ Buka http://localhost:8787.
 
 Ganti semua password bawaan lewat menu **Pengguna** (login sebagai owner).
 `POS_PHONE` dan `POS_PASSWORD` hanya berlaku saat akun owner pertama kali dibuat. Port lewat `PORT`.
+
+## Super Admin dan masa aktif
+
+```bash
+npm run create-admin -- email@anda.com   # buat akun atau ganti password
+```
+
+Panel berada di alamat rahasia (`/panel-...`), dicetak saat server dijalankan dan disimpan di `data/admin-path`
+(bisa diganti lewat `ADMIN_PATH`). Alamat rahasia hanya lapisan tambahan; pengaman utamanya tetap password.
+Bawaannya hanya bisa dibuka dari komputer server; `ADMIN_REMOTE=1` membukanya dari luar (wajib HTTPS).
+Paket: **Gratis** selamanya (tanpa QR meja, laporan keuangan, CSV; Owner + 1 karyawan) dan **Pro**. Masa Pro habis (lewat
+tenggang 7 hari) turun ke Gratis. Harga Pro, lama coba Pro, dan nomor WhatsApp diatur di menu "Harga & paket" dan tampil di landing page (`/`).
+Aplikasi kasir ada di `/index.html`.
+
+Dua peran pengelola: **Super Admin** (dibuat lewat terminal) dan **Admin** (dibuat Super Admin di menu "Tim admin").
+Admin hanya bisa menambah toko dan memperpanjang masa aktif, serta melihat aktivitas dan pembayaran miliknya.
+
+## Server produksi (https://pos.cerdikdigital.id)
+
+Kode di `/opt/cerdikpos`, layanan `cerdikpos` (systemd), pengaturan `/etc/cerdikpos.env`, unggahan di
+`/var/lib/cerdikpos`, HTTPS oleh Caddy, cadangan harian di `/var/backups/cerdikpos` (14 hari, masih di server yang sama).
+
+```bash
+ssh -t andalancreative@139.190.96.162 cerdikpos-admin email@anda   # buat / ganti password Super Admin
+ssh -t andalancreative@139.190.96.162 cerdikpos-reset 08xxxxxxxxxx # ganti password pengguna toko
+ssh andalancreative@139.190.96.162 sudo cat /var/lib/cerdikpos/admin-path  # alamat panel
+ssh andalancreative@139.190.96.162 sudo journalctl -u cerdikpos -n 50      # log
+```
+
+Setelah `cerdikpos-reset`, jalankan `sudo systemctl restart cerdikpos`.
 
 ## Pesan lewat QR meja
 
@@ -50,10 +83,14 @@ Ponsel juga perlu akses internet, karena aplikasi mengecek koneksi lewat `google
 
 ## Data
 
-Tersimpan di `data/db.json` (foto di `data/uploads/`). Isi awal adalah **data contoh**.
-Hentikan server lalu hapus folder `data/` untuk mengulang.
+Tersimpan di PostgreSQL, database `pos_cerdik` (ubah lewat `DATABASE_URL`); foto tetap di `data/uploads/`.
+`data/db.json` tidak dipakai lagi setelah migrasi, hanya cadangan. Perubahan sesudahnya tidak masuk ke file itu.
+Cadangkan dengan `pg_dump pos_cerdik > cadangan.sql`.
+Satu server melayani banyak toko; toko dan Owner baru ditambahkan dari panel Super Admin.
+Jalankan **satu** proses server saja, dan mulai ulang server setelah mengubah database secara manual.
+Untuk mengulang dari awal: hentikan server, `dropdb pos_cerdik`, lalu `npm run migrate`.
 
 ## Batasan
 
-Dirancang untuk demo di jaringan lokal: HTTP tanpa enkripsi, penyimpanan file JSON.
-Jangan dibuka ke internet publik. Untuk produksi perlu HTTPS dan database.
+Dirancang untuk demo di jaringan lokal: HTTP tanpa enkripsi, satu cabang per toko, izin masih per peran tetap (Owner, Finance, Kasir).
+Jangan dibuka ke internet publik. Untuk produksi perlu HTTPS.

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cerdik Pos — Panel Pengelola</title>
+  <link rel="icon" href="/img/brand/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js"></script>
+</head>
+<body>
+  <form id="login" class="admin-login" hidden>
+    <img src="/img/brand/icon.svg" alt="">
+    <h1>Panel cerdik<span class="brand-accent">pos</span></h1>
+    <label>Email <input name="email" type="email" autocomplete="username" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert"></p>
+    <button class="primary">Masuk</button>
+  </form>
+
+  <div id="panel" class="admin-shell" hidden>
+    <aside>
+      <div class="brand"><img src="/img/brand/icon.svg" alt=""><span class="wordmark">cerdik<span class="brand-accent">pos</span></span></div>
+      <p class="menu-title" id="my-role"></p>
+      <nav>
+        <a href="#ringkasan">Ringkasan</a>
+        <a href="#toko">Toko &amp; masa aktif</a>
+        <a href="#pembayaran">Pembayaran</a>
+        <a href="#harga" class="super-only">Harga &amp; paket</a>
+        <a href="#tim" class="super-only">Tim admin</a>
+        <a href="#aktivitas">Aktivitas</a>
+      </nav>
+      <button type="button" class="ghost" data-theme-toggle></button>
+      <button type="button" id="logout" class="ghost">Keluar</button>
+    </aside>
+    <main class="admin-main">
+      <header class="admin-top">
+        <h1 id="module-title">Ringkasan</h1>
+        <p id="today"></p>
+        <div class="refresh">
+          <span id="refresh-info" role="status"></span>
+          <button type="button" id="refresh" class="ghost">Perbarui sekarang</button>
+        </div>
+      </header>
+      <p id="message" class="error" role="alert"></p>
+
+      <div class="module" data-module="ringkasan">
+        <div id="stats" class="stat-row"></div>
+        <section class="card">
+          <h2>Aktivitas terbaru</h2>
+          <p id="news" class="hint"></p>
+          <div id="latest" class="latest"></div>
+        </section>
+        <div class="chart-row">
+          <section class="card wide"><h2>Pesanan 30 hari terakhir</h2><p class="hint">Semua toko, semua status</p><div id="chart-daily"></div></section>
+          <section class="card wide"><h2>Pesanan per bulan</h2><p class="hint">12 bulan terakhir</p><div id="chart-monthly"></div></section>
+          <section class="card "><h2>Asal pesanan</h2><p class="hint">Dari mana pesanan dibuat</p><div id="chart-source"></div></section>
+          <section class="card "><h2>Pengguna aktif per peran</h2><p class="hint">Akun yang tidak dinonaktifkan</p><div id="chart-roles"></div></section>
+        </div>
+      </div>
+
+      <div class="module" data-module="toko" hidden>
+        <div class="list-bar">
+          <div id="chips" class="chips-filter" role="group" aria-label="Saring status"></div>
+          <input id="search" type="search" placeholder="Cari toko atau nomor Owner" aria-label="Cari toko">
+          <button type="button" id="add-tenant" class="primary">+ Toko baru</button>
+        </div>
+        <div id="tenants" class="store-list"></div>
+
+        <dialog id="new-dialog" class="modal">
+          <form id="new-tenant" class="stack">
+            <h2>Tambah toko dan Owner</h2>
+            <p class="hint"><span id="new-free"></span> Minta Owner mengganti password setelah login pertama.</p>
+            <div class="form-grid">
+              <label>Nama toko <input name="name" required maxlength="80"></label>
+              <label>Alamat (opsional) <input name="address" maxlength="200"></label>
+              <label>Nama Owner <input name="owner_name" required maxlength="80"></label>
+              <label>Nomor telepon Owner <input name="phone" inputmode="numeric" required pattern="\d{8,15}" maxlength="15"></label>
+              <label>Password awal (min. 8) <input name="password" type="text" required minlength="8" autocomplete="off"></label>
+            </div>
+            <p class="error" role="alert"></p>
+            <div class="modal-actions"><button type="button" class="ghost" data-close>Batal</button><button class="primary">Simpan</button></div>
+          </form>
+        </dialog>
+
+        <dialog id="extend-dialog" class="modal">
+          <form id="extend-form" class="stack">
+            <h2 id="extend-title">Perpanjang</h2>
+            <p id="extend-now" class="hint"></p>
+            <div class="form-grid three">
+              <label>Lama <input name="duration" type="number" min="1" step="1" required></label>
+              <label>Periode <select name="unit"><option>hari</option><option selected>bulan</option><option>tahun</option></select></label>
+              <label>Dibayar (Rp) <input name="amount" type="number" min="0" step="1000" required></label>
+            </div>
+            <p id="extend-preview" class="extend-preview"></p>
+            <p class="error" role="alert"></p>
+            <div class="modal-actions"><button type="button" class="ghost" data-close>Batal</button><button class="primary">Perpanjang</button></div>
+          </form>
+        </dialog>
+      </div>
+
+      <div class="module" data-module="harga" hidden>
+        <section class="card">
+          <form id="pricing-form" class="stack">
+            <h2>Harga &amp; paket</h2>
+            <p class="hint">Langsung tampil di landing page. Berlaku untuk toko baru dan perpanjangan berikutnya; masa aktif toko yang sudah ada tidak berubah.</p>
+            <div class="form-grid three">
+              <label>Harga per bulan (Rp) <input name="price_month" type="number" min="0" step="1000" required></label>
+              <label>Coba Pro gratis (hari, 0 = tanpa coba) <input name="free_days" type="number" min="0" max="3650" step="1" required></label>
+              <label>WhatsApp untuk calon pelanggan <input name="whatsapp" inputmode="tel" maxlength="20" placeholder="08xxxxxxxxxx"></label>
+            </div>
+            <p id="pricing-preview" class="extend-preview"></p>
+            <p class="error" role="alert"></p>
+            <div class="modal-actions"><a href="/" target="_blank" rel="noopener">Lihat landing page</a><button class="primary">Simpan harga</button></div>
+          </form>
+        </section>
+      </div>
+
+      <div class="module" data-module="pembayaran" hidden>
+        <section class="card"><div class="table-scroll"><table>
+          <thead><tr><th>Waktu</th><th>Toko</th><th>Periode</th><th>Jumlah</th><th>Aktif sampai</th><th>Oleh</th></tr></thead>
+          <tbody id="payments"></tbody>
+        </table></div></section>
+      </div>
+
+      <div class="module" data-module="tim" hidden>
+        <section class="card">
+          <form id="new-admin" class="stack">
+            <h2>Tambah admin</h2>
+            <p class="hint">Admin bisa menambah toko dan memperpanjang masa aktif. Harga, pembekuan, pendapatan, dan tim hanya untuk Super Admin.</p>
+            <div class="form-grid three">
+              <label>Nama <input name="name" required maxlength="80"></label>
+              <label>Email <input name="email" type="email" required maxlength="120" autocomplete="off"></label>
+              <label>Password awal (min. 10) <input name="password" type="text" required minlength="10" autocomplete="off"></label>
+            </div>
+            <p class="error" role="alert"></p>
+            <div class="modal-actions"><button class="primary">Tambah admin</button></div>
+          </form>
+        </section>
+        <div id="admins" class="store-list"></div>
+      </div>
+
+      <div class="module" data-module="aktivitas" hidden>
+        <section class="card stack"><p class="hint">300 aktivitas terakhir. Admin hanya melihat aktivitasnya sendiri.</p>
+          <div class="form-grid">
+            <label>Toko <select id="filter-store"></select></label>
+            <label>Peran <select id="filter-role">
+              <option value="">Semua peran</option><option value="owner">Owner</option><option value="finance">Finance</option>
+              <option value="kasir">Kasir</option><option value="superadmin">Super Admin</option><option value="admin">Admin</option>
+            </select></label>
+          </div>
+          <div class="table-scroll"><table>
+          <thead><tr><th>Waktu</th><th>Toko</th><th>Pelaku</th><th>Peran</th><th>Aktivitas</th><th>Keterangan</th></tr></thead>
+          <tbody id="activity"></tbody>
+        </table></div></section>
+      </div>
+    </main>
+  </div>
+  <div id="tooltip" role="status"></div>
+  <script src="/charts.js"></script>
+  <script src="__ADMIN__/admin.js"></script>
+</body>
+</html>

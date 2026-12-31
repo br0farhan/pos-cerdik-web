@@ -5,7 +5,7 @@
     const theme = localStorage.getItem('pos-theme') || (system.matches ? 'light' : 'dark');
     document.documentElement.dataset.theme = theme;
     for (const button of document.querySelectorAll('[data-theme-toggle]')) {
-      button.textContent = theme === 'light' ? '☾ Gelap' : '☀ Terang';
+      button.textContent = theme === 'light' ? 'Mode gelap' : 'Mode terang';
     }
   };
   apply();

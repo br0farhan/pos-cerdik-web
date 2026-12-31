@@ -8,7 +8,7 @@ const Sound = (() => {
   const ready = () => context?.state === 'running';
 
   function label() {
-    button().textContent = !on ? '🔕 Suara mati' : ready() ? '🔔 Suara aktif' : '🔔 Klik untuk suara';
+    button().textContent = !on ? 'Suara mati' : ready() ? 'Suara aktif' : 'Klik untuk suara';
   }
 
   async function unlock() {

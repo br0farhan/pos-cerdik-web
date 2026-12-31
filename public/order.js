@@ -62,7 +62,7 @@
         copy.onclick = async () => {
           try {
             await navigator.clipboard.writeText(a.number);
-            copy.textContent = 'Tersalin ✓';
+            copy.textContent = 'Tersalin';
           } catch {
             copy.textContent = a.number;
           }
@@ -74,7 +74,7 @@
       parts.push(html('div', { className: 'pay-card' }, html('strong', { textContent: 'Transfer / Virtual Account' }), ...rows, html('small', { textContent: `Transfer tepat ${rupiah(lastTotal)}` }), done));
     }
     if (options.cashier !== false) {
-      const call = html('button', { type: 'button', className: 'primary', textContent: '🔔 Panggil kasir' });
+      const call = html('button', { type: 'button', className: 'primary', textContent: 'Panggil kasir' });
       call.onclick = () => notify('cashier', 'Kasir sudah diberi tahu dan akan segera datang.');
       parts.push(html('div', { className: 'pay-card' }, html('strong', { textContent: 'Bayar di kasir' }), call));
     }

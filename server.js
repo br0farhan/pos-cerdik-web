@@ -1,40 +1,76 @@
-// Server POS Cerdik: API untuk aplikasi mobile + website dashboard.
-// Tanpa dependency. Data disimpan di data/db.json.
+// Server Cerdik Pos: API untuk aplikasi mobile + website dashboard.
+// Data disimpan di PostgreSQL (lihat store.js); foto di data/uploads/.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
-const { seed } = require('./seed');
+const { AsyncLocalStorage } = require('async_hooks');
+const store = require('./store');
+const admin = require('./admin');
 const auth = require('./auth');
 const tables = require('./tables');
+const { clientIp } = require('./client-ip');
+const checks = require('./orders');
 
 const PORT = Number(process.env.PORT || 8787);
 // HOST=127.0.0.1 membatasi akses hanya dari Mac ini (website + emulator).
 const HOST = process.env.HOST || undefined;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY = 4 * 1024 * 1024;
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-const db = fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : seed();
-auth.migrate(db);
-db.tables = db.tables || [];
 
-function save() {
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db));
-  fs.renameSync(tmp, DB_FILE);
+// Panel Super Admin hanya ada di alamat rahasia: dari ADMIN_PATH, atau dibuat acak sekali lalu disimpan.
+function adminPath() {
+  const file = path.join(DATA_DIR, 'admin-path');
+  let value = process.env.ADMIN_PATH || (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '');
+  if (!value) {
+    value = `panel-${require('crypto').randomBytes(9).toString('hex')}`;
+    fs.writeFileSync(file, value, { mode: 0o600 });
+  }
+  if (!/^[\w-]{8,64}$/.test(value)) throw new Error('ADMIN_PATH harus 8-64 huruf/angka/strip');
+  return `/${value}`;
 }
-save();
+const ADMIN_PATH = adminPath();
+const ADMIN_UI = path.join(__dirname, 'admin-ui');
+
+function serveAdminPage(res) {
+  const html = fs.readFileSync(path.join(ADMIN_UI, 'admin.html'), 'utf8').replace('__ADMIN__', ADMIN_PATH);
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY',
+  });
+  res.end(html);
+}
+// Setiap permintaan berjalan dalam konteks satu toko; `db` selalu menunjuk data toko itu.
+const context = new AsyncLocalStorage();
+const current = () => context.getStore();
+const db = new Proxy({}, { get: (_, key) => current().db[key], set: (_, key, value) => ((current().db[key] = value), true) });
+const persist = () => current().persist();
+const record = (user, action, note) => admin.record(current().tenantId, user, action, note);
+
+const opened = new Map(); // tenantId -> Promise data toko
+async function inTenant(tenantId, work) {
+  if (!opened.has(tenantId)) {
+    opened.set(tenantId, store.open(tenantId).catch((error) => {
+      opened.delete(tenantId);
+      throw error;
+    }));
+  }
+  const data = await opened.get(tenantId);
+  return context.run({ tenantId, ...data }, work);
+}
 
 // ---------- Pembaruan langsung ke website (Server-Sent Events) ----------
-const clients = new Map(); // koneksi -> id pengguna
-function changed(type) {
-  save();
-  for (const res of clients.keys()) res.write(`data: ${JSON.stringify({ type })}\n\n`);
+const clients = new Map(); // koneksi -> { userId, tenantId }
+async function changed(type) {
+  await persist();
+  for (const [res, client] of clients) {
+    if (client.tenantId === current().tenantId) res.write(`data: ${JSON.stringify({ type })}\n\n`);
+  }
 }
 setInterval(() => [...clients.keys()].forEach((res) => res.write(': ping\n\n')), 25000).unref();
 
@@ -103,15 +139,23 @@ function between(query) {
 }
 
 // ---------- Transaksi ----------
-function saveOrder(input) {
-  const id = text(input.local_app_id, 40);
-  if (!id || !Array.isArray(input.details)) throw new HttpError(422, 'Transaksi tidak lengkap');
+// Memeriksa satu transaksi dan mengembalikan versi resminya (null = tidak ada yang perlu diubah).
+// Sinkron hanya boleh membuat atau mengubah draf; pelunasan, batal, dan refund lewat updateStatus.
+function buildOrder(input) {
+  const id = text(input?.local_app_id, 40);
+  if (!/^[\w-]{3,40}$/.test(id) || !Array.isArray(input.details)) throw new HttpError(422, 'Transaksi tidak lengkap');
   const old = db.orders.find((o) => o.local_app_id === id);
-  const order = {
+  // Transaksi yang sudah lunas, batal, atau refund terkunci. Kiriman ulang diabaikan bila totalnya sama.
+  if (old && old.status !== 'draft') {
+    if (Math.abs(num(input.total_amount) - old.total_amount) <= checks.TOLERANCE) return null;
+    throw new HttpError(422, `Transaksi ${id} sudah diproses dan tidak bisa diubah`);
+  }
+  const { lines, amounts } = checks.price(db, input, old);
+  return {
     id,
     local_app_id: id,
     invoice_no: old?.invoice_no || `INV-${id}`,
-    status: text(input.status, 20) || 'draft',
+    status: 'draft',
     order_type: text(input.order_type, 30),
     customer_name: text(input.customer_name, 80),
     table_no: num(input.table_no),
@@ -120,23 +164,14 @@ function saveOrder(input) {
     customer_phone: old?.customer_phone || null,
     pay_intent: old?.pay_intent || null,
     call_cashier_at: old?.call_cashier_at || null,
-    tax_percentage: num(input.tax_percentage),
-    discount_percentage: num(input.discount_percentage),
-    service_percentage: num(input.service_percentage),
+    ...amounts,
     transaction_at: text(input.transaction_at, 30),
-    subtotal_amount: num(input.subtotal_amount),
-    void_amount: num(input.void_amount),
-    discount_amount: num(input.discount_amount),
-    tax_amount: num(input.tax_amount),
-    service_amount: num(input.service_amount),
-    total_amount: num(input.total_amount),
-    net_amount: num(input.net_amount),
-    payment_method: input.payment_method ? text(input.payment_method, 20).toLowerCase() : null,
-    paid_at: input.paid_at || null,
-    paid_amount: num(input.paid_amount),
-    payment_reference: input.payment_reference || null,
-    return_amount: num(input.return_amount),
-    notes: input.reason || input.notes || null,
+    payment_method: null,
+    paid_at: null,
+    paid_amount: 0,
+    payment_reference: null,
+    return_amount: 0,
+    notes: text(input.reason || input.notes, 300) || null,
     last_updated_at: now(),
     details: input.details.map((d, i) => ({
       id: `${id}-${i + 1}`,
@@ -145,33 +180,48 @@ function saveOrder(input) {
       product_snapshot: {
         photo: text(d.product_snapshot?.photo, 500),
         name: text(d.product_snapshot?.name, 120),
-        price: num(d.product_snapshot?.price),
+        price: lines[i].unit,
       },
-      qty: num(d.qty),
-      subtotal: num(d.subtotal),
-      notes: d.notes || null,
+      qty: lines[i].qty,
+      subtotal: lines[i].subtotal,
+      notes: text(d.notes, 200) || null,
       is_void: Boolean(d.is_void),
       last_updated_at: now(),
     })),
   };
-  if (old) db.orders[db.orders.indexOf(old)] = order;
-  else db.orders.push(order);
 }
 
+// Semua diperiksa dulu; satu yang salah membatalkan seluruh kiriman.
+function saveOrders(list) {
+  if (list.length > 200) throw new HttpError(422, 'Terlalu banyak transaksi sekaligus');
+  for (const order of list.map(buildOrder)) {
+    if (!order) continue;
+    const index = db.orders.findIndex((o) => o.local_app_id === order.local_app_id);
+    if (index >= 0) db.orders[index] = order;
+    else db.orders.push(order);
+  }
+}
+
+// Mengembalikan false bila statusnya memang sudah begitu (kiriman ulang dari HP).
 function updateStatus(status, body) {
   const order = db.orders.find((o) => o.local_app_id === body.local_app_id);
   if (!order) throw new HttpError(404, 'Transaksi tidak ditemukan');
-  order.status = status;
-  order.last_updated_at = now();
+  if (order.status === status) return false;
+  if (!checks.NEXT[status].includes(order.status)) throw new HttpError(422, 'Status transaksi ini tidak bisa diubah seperti itu');
   if (status === 'paid') {
+    const paid = num(body.paid_amount);
+    if (paid < order.total_amount - checks.TOLERANCE) throw new HttpError(422, 'Jumlah bayar kurang dari total');
     order.payment_method = text(body.payment_method, 20).toLowerCase() || 'cash';
     order.payment_reference = text(body.payment_reference, 80) || null;
-    order.paid_amount = num(body.paid_amount);
-    order.return_amount = Math.max(0, order.paid_amount - order.total_amount);
+    order.paid_amount = paid;
+    order.return_amount = Math.max(0, paid - order.total_amount);
     order.paid_at = new Date().toISOString();
   } else {
     order.notes = text(body.reason, 300) || null;
   }
+  order.status = status;
+  order.last_updated_at = now();
+  return true;
 }
 
 // ---------- Laporan ----------
@@ -335,32 +385,40 @@ function recomputeDrafts() {
 const failures = new Map(); // alamat -> { count, until }
 
 async function login(req, res) {
-  const ip = req.socket.remoteAddress;
+  const ip = clientIp(req);
   const failed = failures.get(ip);
   if (failed && failed.count >= 10 && failed.until > Date.now()) throw new HttpError(429, 'Terlalu banyak percobaan, tunggu 5 menit');
 
   const body = await parseBody(req);
-  const user = db.users.find((u) => u.phone === text(body.phone, 20));
-  if (!user || !user.is_active || !auth.checkPassword(body.password ?? '', user.password)) {
+  const phone = text(body.phone, 20);
+  const reject = () => {
     const count = failed && failed.until > Date.now() ? failed.count + 1 : 1;
     failures.set(ip, { count, until: Date.now() + 5 * 60000 });
     throw new HttpError(401, 'Nomor telepon atau password salah');
-  }
-  failures.delete(ip);
-  // Header hwid hanya dikirim aplikasi mobile.
-  if (req.headers.hwid && user.role === 'finance') throw new HttpError(403, 'Akun finance hanya untuk website');
+  };
+  const tenantId = await store.tenantOfPhone(phone);
+  if (!tenantId) return reject();
+  return inTenant(tenantId, async () => {
+    const user = db.users.find((u) => u.phone === phone);
+    if (!user || !user.is_active || !auth.checkPassword(body.password ?? '', user.password)) return reject();
+    failures.delete(ip);
+    await requireActive();
+    // Header hwid hanya dikirim aplikasi mobile.
+    if (req.headers.hwid && user.role === 'finance') throw new HttpError(403, 'Akun finance hanya untuk website');
 
-  const token = crypto.randomBytes(24).toString('hex');
-  for (const [key, session] of Object.entries(db.sessions)) if (session.expires < Date.now()) delete db.sessions[key];
-  db.sessions[token] = { user_id: user.id, expires: Date.now() + auth.SESSION_DAYS * 86400000 };
-  save();
-  return send(res, 200, 'Berhasil masuk', { token, user: auth.publicUser(user) });
+    const token = crypto.randomBytes(24).toString('hex');
+    for (const [key, session] of Object.entries(db.sessions)) if (session.expires < Date.now()) delete db.sessions[key];
+    db.sessions[store.hashToken(token)] = { user_id: user.id, expires: Date.now() + auth.SESSION_DAYS * 86400000 };
+    await persist();
+    await record(user, 'Masuk', req.headers.hwid ? 'Aplikasi HP' : 'Website');
+    return send(res, 200, 'Berhasil masuk', { token, user: auth.publicUser(user) });
+  });
 }
 
 // Mengeluarkan pengguna dari semua perangkat.
 function revoke(userId) {
   for (const [token, session] of Object.entries(db.sessions)) if (session.user_id === userId) delete db.sessions[token];
-  for (const [res, id] of clients) if (id === userId) res.end();
+  for (const [res, client] of clients) if (client.userId === userId && client.tenantId === current().tenantId) res.end();
 }
 
 function saveUser(body, existing, actor) {
@@ -373,7 +431,7 @@ function saveUser(body, existing, actor) {
   if (!/^\d{8,15}$/.test(phone)) throw new HttpError(422, 'Nomor telepon harus 8-15 angka');
   if (!auth.ROLES.includes(role)) throw new HttpError(422, 'Pilih peran');
   if (db.users.some((u) => u.phone === phone && u !== existing)) throw new HttpError(422, 'Nomor telepon sudah dipakai');
-  if ((!existing || password) && password.length < 6) throw new HttpError(422, 'Password minimal 6 karakter');
+  if ((!existing || password) && password.length < 8) throw new HttpError(422, 'Password minimal 8 karakter');
   // Mencegah owner mengunci dirinya sendiri.
   if (existing === actor && (role !== 'owner' || !active)) throw new HttpError(422, 'Anda tidak bisa menurunkan atau menonaktifkan akun sendiri');
 
@@ -385,6 +443,11 @@ function saveUser(body, existing, actor) {
   Object.assign(existing, { name, phone, role, is_active: active, last_updated_at: auth.stamp() });
   if (password) existing.password = auth.hashPassword(password);
   if (signOut) revoke(existing.id);
+}
+
+async function assertPhoneFree(phone) {
+  const owner = await store.tenantOfPhone(text(phone, 20));
+  if (owner && owner !== current().tenantId) throw new HttpError(422, 'Nomor telepon sudah dipakai');
 }
 
 // ---------- QR meja ----------
@@ -402,12 +465,30 @@ function publicBase(req) {
   return /^(localhost|127\.0\.0\.1)(:|$)/.test(host) && ip && !HOST ? `http://${ip}:${PORT}` : `http://${host}`;
 }
 
+// Toko dibekukan tidak bisa dipakai sama sekali.
+async function requireActive() {
+  const { state } = await admin.subscription(current().tenantId);
+  if (state === 'dibekukan') throw new HttpError(403, 'Toko dibekukan. Hubungi Cerdik Pos.');
+}
+
+// Batas paket Gratis: tanpa QR meja, dan paling banyak Owner + 1 karyawan.
+const FREE_MAX_USERS = 2;
+const isPro = async () => (await admin.subscription(current().tenantId)).plan === 'pro';
+
+async function requireUserSlot() {
+  if (db.users.filter((u) => u.is_active !== false).length >= FREE_MAX_USERS && !(await isPro())) {
+    throw new HttpError(403, 'Paket Gratis hanya untuk Owner dan 1 karyawan. Upgrade ke Pro untuk menambah.');
+  }
+}
+
 // Dipakai pelanggan tanpa login; aksesnya dibatasi token acak di QR.
 async function publicApi(req, res, route) {
+  await requireActive();
+  if (!(await isPro())) throw new HttpError(403, 'Pesan lewat QR belum aktif di toko ini. Silakan pesan ke kasir.');
   const intent = /^public\/tables\/([a-f0-9]+)\/orders\/([\w-]+)\/pay$/.exec(route);
   if (intent && req.method === 'POST') {
     tables.payIntent(db, intent[1], intent[2], (await parseBody(req)) || {});
-    changed('orders');
+    await changed('orders');
     return send(res, 200, 'Kasir sudah diberi tahu');
   }
   const match = /^public\/tables\/([a-f0-9]+)(\/orders)?$/.exec(route);
@@ -415,7 +496,7 @@ async function publicApi(req, res, route) {
   if (match && match[2] && req.method === 'POST') {
     const body = await parseBody(req);
     const order = tables.createOrder(db, match[1], body || {});
-    changed('orders');
+    await changed('orders');
     return send(res, 200, 'Pesanan terkirim', { local_app_id: order.local_app_id, total_amount: order.total_amount });
   }
   throw new HttpError(404, 'Alamat API tidak ditemukan');
@@ -427,18 +508,33 @@ async function api(req, res, url) {
   const q = url.searchParams;
 
   if (route === 'login' && req.method === 'POST') return login(req, res);
-  if (route.startsWith('public/')) return publicApi(req, res, route);
+  if (route.startsWith('public/')) {
+    const table = /^public\/tables\/([a-f0-9]+)/.exec(route);
+    const tenantId = table && (await store.tenantOfTable(table[1]));
+    if (!tenantId) throw new HttpError(404, 'QR meja tidak berlaku. Silakan hubungi kasir.');
+    return inTenant(tenantId, () => publicApi(req, res, route));
+  }
 
   // EventSource tidak bisa mengirim header, jadi token lewat query khusus untuk /events.
   const token = (req.headers.authorization || '').replace(/^Bearer /, '') || (route === 'events' ? q.get('token') : '');
-  const session = db.sessions[token];
+  const sessionKey = store.hashToken(token);
+  const tenantId = token && (await store.tenantOfSession(sessionKey));
+  if (!tenantId) throw new HttpError(401, 'Sesi berakhir, silakan keluar lalu masuk lagi');
+  return inTenant(tenantId, () => authorized(req, res, url, route, sessionKey));
+}
+
+async function authorized(req, res, url, route, sessionKey) {
+  const q = url.searchParams;
+  const session = db.sessions[sessionKey];
   const user = session && session.expires > Date.now() && db.users.find((u) => u.id === session.user_id && u.is_active);
   if (!user) throw new HttpError(401, 'Sesi berakhir, silakan keluar lalu masuk lagi');
   if (!auth.allowedRoles(req.method, route).includes(user.role)) throw new HttpError(403, 'Akun Anda tidak punya akses untuk tindakan ini');
 
+  if (route !== 'logout') await requireActive();
+
   if (route === 'logout' && req.method === 'POST') {
-    delete db.sessions[token];
-    save();
+    delete db.sessions[sessionKey];
+    await persist();
     return send(res, 200, 'Berhasil keluar');
   }
 
@@ -447,9 +543,11 @@ async function api(req, res, url) {
       case 'events':
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
         res.write(': ok\n\n');
-        clients.set(res, user.id);
+        clients.set(res, { userId: user.id, tenantId: current().tenantId });
         req.on('close', () => clients.delete(res));
         return;
+      case 'subscription':
+        return send(res, 200, 'OK', await admin.subscription(current().tenantId));
       case 'data/user':
         return send(res, 200, 'OK', { ...auth.publicUser(user), hwid: req.headers.hwid || 'web' });
       case 'users':
@@ -504,50 +602,69 @@ async function api(req, res, url) {
     if (route === 'sync-transactions') {
       const body = await parseBody(req);
       if (!Array.isArray(body)) throw new HttpError(422, 'Data transaksi tidak valid');
-      body.forEach(saveOrder);
-      changed('orders');
+      saveOrders(body);
+      await changed('orders');
+      for (const input of body.slice(0, 20)) {
+        await record(user, 'Menyimpan transaksi', `${text(input.local_app_id, 40)} · Rp ${num(input.total_amount).toLocaleString('id-ID')}`);
+      }
       return send(res, 200, 'Transaksi tersimpan');
     }
     const status = /^update-transaction-status\/(paid|cancelled|refunded)$/.exec(route);
     if (status) {
-      updateStatus(status[1], await parseBody(req));
-      changed('orders');
+      const body = await parseBody(req);
+      if (!updateStatus(status[1], body)) return send(res, 200, 'Status diperbarui');
+      await changed('orders');
+      const order = db.orders.find((o) => o.local_app_id === body.local_app_id);
+      const label = { paid: 'Menerima pembayaran', cancelled: 'Membatalkan pesanan', refunded: 'Refund' }[status[1]];
+      await record(user, label, `${order.local_app_id} · Rp ${num(order.total_amount).toLocaleString('id-ID')}`);
       return send(res, 200, 'Status diperbarui');
     }
     if (route === 'tables') {
-      tables.addTable(db, await parseBody(req));
-      changed('tables');
+      if (!(await isPro())) throw new HttpError(403, 'QR meja hanya ada di paket Pro');
+      const body = await parseBody(req);
+      tables.addTable(db, body);
+      await changed('tables');
+      await record(user, 'Membuat QR meja', `Meja ${num(body.number)}`);
       return send(res, 200, 'QR meja dibuat');
     }
     if (route === 'users') {
-      saveUser(await parseBody(req), null, user);
-      changed('users');
+      const body = await parseBody(req);
+      await assertPhoneFree(body.phone);
+      await requireUserSlot();
+      saveUser(body, null, user);
+      await changed('users');
+      await record(user, 'Menambah pengguna', `${text(body.name, 80)} (${body.role})`);
       return send(res, 200, 'Pengguna ditambahkan');
     }
     if (route === 'products') {
-      saveProduct(await parseBody(req));
-      changed('products');
+      const body = await parseBody(req);
+      saveProduct(body);
+      await changed('products');
+      await record(user, 'Menambah produk', `${text(body.name, 120)} · Rp ${num(body.price).toLocaleString('id-ID')}`);
       return send(res, 200, 'Produk ditambahkan');
     }
     if (route === 'categories') {
       const name = text((await parseBody(req)).name, 60);
       if (!name) throw new HttpError(422, 'Nama kategori wajib diisi');
       db.categories.push({ id: `cat-${crypto.randomUUID().slice(0, 8)}`, name });
-      changed('products');
+      await changed('products');
+      await record(user, 'Menambah kategori', name);
       return send(res, 200, 'Kategori ditambahkan');
     }
   }
 
   if (route === 'data/merchant' && req.method === 'PUT') {
     saveSettings(await parseBody(req));
-    changed('settings');
+    await changed('settings');
+    await record(user, 'Mengubah pengaturan', `pajak ${db.merchant.tax_feature ? db.merchant.tax_percentage + '%' : 'mati'}, service ${db.merchant.service_feature ? db.merchant.service_amount : 'mati'}`);
     return send(res, 200, 'Pengaturan disimpan', db.merchant);
   }
 
   const table = /^tables\/([\w-]+)$/.exec(route);
   if (table && req.method === 'DELETE') {
     tables.removeTable(db, table[1]);
-    changed('tables');
+    await changed('tables');
+    await record(user, 'Menghapus QR meja', table[1]);
     return send(res, 200, 'QR meja dihapus');
   }
 
@@ -556,15 +673,21 @@ async function api(req, res, url) {
     const target = db.users.find((u) => u.id === account[1]);
     if (!target) throw new HttpError(404, 'Pengguna tidak ditemukan');
     if (req.method === 'PUT') {
-      saveUser(await parseBody(req), target, user);
-      changed('users');
+      const body = await parseBody(req);
+      await assertPhoneFree(body.phone);
+      // Mengaktifkan kembali akun nonaktif juga memakai jatah pengguna.
+      if (!target.is_active && body.is_active !== false) await requireUserSlot();
+      saveUser(body, target, user);
+      await changed('users');
+      await record(user, 'Mengubah pengguna', `${target.name} (${target.role})${body.password ? ', password diganti' : ''}`);
       return send(res, 200, 'Pengguna diperbarui');
     }
     if (req.method === 'DELETE') {
       if (target === user) throw new HttpError(422, 'Anda tidak bisa menghapus akun sendiri');
       revoke(target.id);
       db.users.splice(db.users.indexOf(target), 1);
-      changed('users');
+      await changed('users');
+      await record(user, 'Menghapus pengguna', `${target.name} (${target.role})`);
       return send(res, 200, 'Pengguna dihapus');
     }
   }
@@ -574,13 +697,16 @@ async function api(req, res, url) {
     const product = db.products.find((p) => p.id === item[1]);
     if (!product) throw new HttpError(404, 'Produk tidak ditemukan');
     if (req.method === 'PUT') {
+      const before = product.price;
       saveProduct(await parseBody(req), product);
-      changed('products');
+      await changed('products');
+      await record(user, 'Mengubah produk', before === product.price ? product.name : `${product.name}: harga ${before} → ${product.price}`);
       return send(res, 200, 'Produk diperbarui');
     }
     if (req.method === 'DELETE') {
       db.products.splice(db.products.indexOf(product), 1);
-      changed('products');
+      await changed('products');
+      await record(user, 'Menghapus produk', product.name);
       return send(res, 200, 'Produk dihapus');
     }
   }
@@ -593,17 +719,30 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.ttf': 'font/ttf',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
+  '.json': 'application/manifest+json', // hanya manifest.json di public/
 };
+
+// Alamat halaman yang salah dijawab halaman biasa, tanpa petunjuk apa pun tentang server.
+const NOT_FOUND = `<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Halaman tidak ditemukan</title>
+<body style="margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;font:16px system-ui,sans-serif;background:#171b3f;color:#c5cae9">
+<h1 style="margin:0;font-size:64px;color:#fff">404</h1><p>Halaman tidak ditemukan.</p><p><a href="/" style="color:#9aadff">Kembali ke beranda</a></p>`;
+
+function notFound(res) {
+  res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+  res.end(NOT_FOUND);
+}
 
 function serveFile(res, root, relative) {
   const file = path.normalize(path.join(root, relative));
-  if (!file.startsWith(root + path.sep) || !TYPES[path.extname(file)]) return send(res, 404, 'Tidak ditemukan');
+  if (!file.startsWith(root + path.sep) || !TYPES[path.extname(file)]) return notFound(res);
   fs.readFile(file, (error, content) => {
-    if (error) return send(res, 404, 'Tidak ditemukan');
+    if (error) return notFound(res);
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'X-Content-Type-Options': 'nosniff' });
     res.end(content);
   });
@@ -612,20 +751,37 @@ function serveFile(res, root, relative) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname.startsWith(`${ADMIN_PATH}/api/`)) {
+      const body = req.method === 'POST' ? await parseBody(req) : {};
+      return send(res, 200, 'OK', await admin.handle(req, url.pathname.slice(`${ADMIN_PATH}/api/`.length), body || {}));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/public/pricing') return send(res, 200, 'OK', await admin.pricing());
     if (url.pathname.startsWith('/api/v1/')) return await api(req, res, url);
     const pathname = decodeURIComponent(url.pathname);
+    if (pathname === ADMIN_PATH) return serveAdminPage(res);
+    if (pathname === `${ADMIN_PATH}/admin.js`) return serveFile(res, ADMIN_UI, 'admin.js');
     if (pathname.startsWith('/uploads/')) return serveFile(res, UPLOAD_DIR, pathname.slice('/uploads/'.length));
-    return serveFile(res, PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
+    return serveFile(res, PUBLIC_DIR, pathname === '/' ? 'landing.html' : pathname);
   } catch (error) {
-    const expected = error instanceof HttpError || error instanceof tables.OrderError;
+    const expected = error instanceof HttpError || error instanceof tables.OrderError || error instanceof admin.AdminError || error instanceof checks.CheckError;
     if (!expected) console.error(error);
     if (!res.headersSent) send(res, expected ? error.status : 500, expected ? error.message : 'Terjadi kesalahan server');
   }
 });
 
-server.listen(PORT, HOST, () => {
-  const ips = lanAddresses();
-  console.log(`POS Cerdik Web      : http://localhost:${PORT}`);
-  console.log(`Emulator Android    : BASE_URL=http://10.0.2.2:${PORT}/api`);
-  if (!HOST) for (const ip of ips) console.log(`HP satu Wi-Fi       : BASE_URL=http://${ip}:${PORT}/api`);
+async function start() {
+  await store.ping();
+  await admin.init();
+  server.listen(PORT, HOST, () => {
+    const ips = lanAddresses();
+    console.log(`Cerdik Pos Web      : http://localhost:${PORT}`);
+    console.log(`Super Admin         : http://localhost:${PORT}${ADMIN_PATH}`);
+    console.log(`Emulator Android    : BASE_URL=http://10.0.2.2:${PORT}/api`);
+    if (!HOST) for (const ip of ips) console.log(`HP satu Wi-Fi       : BASE_URL=http://${ip}:${PORT}/api`);
+  });
+}
+
+start().catch((error) => {
+  console.error('Server tidak bisa dimulai:', error.message || error.code);
+  process.exit(1);
 });

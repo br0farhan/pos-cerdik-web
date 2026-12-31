@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pesan di Meja</title>
-  <link rel="icon" href="img/logo.png">
+  <link rel="icon" href="img/brand/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/brand/apple-touch-icon.png">
+  <meta name="theme-color" content="#474e9f">
   <link rel="stylesheet" href="styles.css">
   <script src="theme.js"></script>
 </head>
@@ -30,16 +32,17 @@
     </form>
 
     <div id="done" class="card" hidden>
-      <h2>Pesanan terkirim ✓</h2>
+      <h2>Pesanan terkirim</h2>
       <p id="done-text"></p>
       <div id="pay" hidden></div>
       <button type="button" id="again" class="ghost">Pesan lagi</button>
     </div>
+    <footer class="powered"><img src="img/brand/icon.svg" alt=""> Didukung <span class="wordmark">cerdikpos</span></footer>
   </main>
   <dialog id="review-dialog" class="review-dialog">
-    <h2>Sebelum membayar ⭐</h2>
+    <h2>Sebelum membayar</h2>
     <p>Bantu kami dengan memberi bintang dan ulasan di Google Maps. Hanya butuh satu menit.</p>
-    <a id="review-link" class="primary" href="#" target="_blank" rel="noopener noreferrer">⭐ Beri bintang &amp; ulasan</a>
+    <a id="review-link" class="primary" href="#" target="_blank" rel="noopener noreferrer">Beri bintang &amp; ulasan</a>
     <button type="button" id="review-skip" class="ghost">Lanjut ke pembayaran</button>
   </dialog>
   <script src="order.js"></script>

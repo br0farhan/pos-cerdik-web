@@ -71,10 +71,27 @@
     $('login').hidden = false;
   }
 
+  $('eye').addEventListener('click', () => {
+    const input = $('login').elements.password;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    $('eye').setAttribute('aria-pressed', show);
+    $('eye').setAttribute('aria-label', show ? 'Sembunyikan password' : 'Tampilkan password');
+  });
+
   $('login').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.target;
+    const button = form.querySelector('.primary');
+    if (button.disabled) return;
     form.querySelector('.error').textContent = '';
+    // Tombol dikunci selama diproses agar tidak terkirim dua kali.
+    const busy = (on) => {
+      button.disabled = on;
+      button.classList.toggle('loading', on);
+      button.textContent = on ? 'Memproses…' : 'Masuk';
+    };
+    busy(true);
     try {
       const data = await api('login', { method: 'POST', body: { phone: form.phone.value, password: form.password.value } });
       token = data.token;
@@ -83,6 +100,8 @@
       start();
     } catch (error) {
       form.querySelector('.error').textContent = error.message;
+    } finally {
+      busy(false);
     }
   });
   $('logout').addEventListener('click', async () => {
@@ -112,10 +131,32 @@
     if ((incoming || newCall) && canSell()) Sound.play();
   }
 
+  // Paket Gratis: tanpa QR meja, laporan keuangan, dan unduhan CSV. Server juga menolak di sisi QR dan pengguna.
+  let plan = 'pro';
+  async function showSubscription() {
+    const sub = await api('subscription');
+    const box = $('subscription');
+    const date = sub.paid_until.split('-').reverse().join('-');
+    let message = '';
+    if (sub.state === 'gratis') message = 'Paket Gratis. Upgrade ke Pro untuk QR meja, laporan keuangan, dan karyawan tanpa batas.';
+    else if (sub.state === 'tenggang') message = `Masa Pro habis ${date}. Perpanjang dalam ${sub.grace_left} hari agar fitur Pro tetap aktif.`;
+    else if (sub.days_left <= 7) message = `Masa Pro berakhir ${date} (${sub.days_left} hari lagi).`;
+    box.textContent = message;
+    box.hidden = !message;
+    plan = sub.plan;
+    $('export').hidden = plan !== 'pro';
+  }
+
   async function start() {
     $('login').hidden = true;
     $('app').hidden = false;
-    await load();
+    $('loading').hidden = false;
+    showSubscription().then(render).catch(() => {});
+    try {
+      await load();
+    } finally {
+      $('loading').hidden = true;
+    }
     events?.close();
     events = new EventSource('/api/v1/events?token=' + encodeURIComponent(token));
     // Setiap perubahan dari HP atau website lain memuat ulang data.
@@ -137,6 +178,22 @@
       if (token) api('data/user').catch(() => {});
     };
   }
+
+  // Sapaan, hari, tanggal, dan jam di header (mengikuti waktu perangkat).
+  const clockFormat = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const dateFormat = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const zone = new Intl.DateTimeFormat('id-ID', { timeZoneName: 'short' }).formatToParts().find((p) => p.type === 'timeZoneName').value;
+  function tick() {
+    const time = new Date();
+    const hour = time.getHours();
+    const part = hour < 4 ? 'malam' : hour < 11 ? 'pagi' : hour < 15 ? 'siang' : hour < 18 ? 'sore' : 'malam';
+    const name = $('who').querySelector('strong')?.textContent;
+    $('greeting').textContent = `Selamat ${part}${name ? ', ' + name : ''}`;
+    $('clock').textContent = `${clockFormat.format(time).replace(/\./g, ':')} ${zone}`;
+    $('today').textContent = dateFormat.format(time);
+  }
+  tick();
+  setInterval(tick, 1000);
 
   function setLive(on) {
     $('live').textContent = on ? '● Terhubung langsung' : '● Terputus, mencoba lagi…';
@@ -375,7 +432,7 @@
       return html('div', { className: 'pay-row' }, html('span', { className: 'who', textContent: `Meja ${o.table_no} · ${o.customer_name}`, title: o.customer_name }), html('span', { textContent: `${o.pay_intent === 'qris' ? 'QRIS' : 'Transfer'} · ${rupiah(o.total_amount)}` }), timer, pay);
     });
     box.replaceChildren(
-      html('div', { className: 'pay-head' }, html('strong', { textContent: `💸 ${list.length} pembayaran menunggu dicek` }), html('span', { className: 'hint' }, 'Terlama: ', oldest), toggle),
+      html('div', { className: 'pay-head' }, html('strong', { textContent: `${list.length} pembayaran menunggu dicek` }), html('span', { className: 'hint' }, 'Terlama: ', oldest), toggle),
       ...(open ? [html('div', { className: 'pay-list' }, ...rows)] : []),
     );
     tickPayAlert();
@@ -399,7 +456,7 @@
     }
   }
 
-  const INTENTS = { cashier: '🔔 Memanggil kasir', qris: '🔔 Bayar via QRIS, cek pembayaran', va: '🔔 Bayar via transfer/VA, cek pembayaran' };
+  const INTENTS = { cashier: 'Memanggil kasir', qris: 'Bayar via QRIS, cek pembayaran', va: 'Bayar via transfer/VA, cek pembayaran' };
 
   function renderOrders() {
     Pos.render({ products, categories, orders, ...profile });
@@ -604,7 +661,7 @@
     form.querySelector('.error').textContent = '';
     form.querySelector('h2').textContent = user ? 'Ubah pengguna' : 'Tambah pengguna';
     form.password.required = !user;
-    form.password.placeholder = user ? 'Kosongkan jika tidak diganti' : 'Minimal 6 karakter';
+    form.password.placeholder = user ? 'Kosongkan jika tidak diganti' : 'Minimal 8 karakter';
     if (user) {
       form.elements.name.value = user.name;
       form.phone.value = user.phone;
@@ -696,9 +753,19 @@
     const tax = form.tax_feature.checked ? Number(form.tax_percentage.value) || 0 : 0;
     const service = form.service_feature.checked ? digits(form.service_amount.value) : 0;
     const money = (n) => 'Rp ' + Math.round(n).toLocaleString('id-ID');
-    $('settings-preview').textContent = `Contoh pesanan Rp 100.000 → pajak ${money(tax * 1000)}, service ${money(service)}, total ${money(100000 + tax * 1000 + service)}.`;
+    const rows = [['Subtotal', 100000], [`Pajak ${tax}%`, tax * 1000], ['Service', service], ['Total', 100000 + tax * 1000 + service]];
+    $('settings-preview').replaceChildren(...rows.map(([label, value]) => html('p', {}, html('span', { textContent: label }), html('span', { textContent: money(value) }))));
   }
   $('settings-form').addEventListener('input', previewSettings);
+
+  // Tab pengaturan.
+  function showTab(name) {
+    for (const tab of document.querySelectorAll('[data-tab]')) tab.setAttribute('aria-selected', tab.dataset.tab === name);
+    for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== name;
+  }
+  for (const tab of document.querySelectorAll('[data-tab]')) tab.onclick = () => showTab(tab.dataset.tab);
+  // Isian tidak valid di tab tersembunyi: buka tabnya supaya pesannya terlihat.
+  $('settings-form').addEventListener('invalid', (event) => showTab(event.target.closest('[data-panel]').dataset.panel), true);
   $('settings-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -726,7 +793,7 @@
       document.activeElement?.blur();
       await load();
       msg.style.color = 'var(--ok, green)';
-      msg.textContent = 'Tersimpan ✓';
+      msg.textContent = 'Tersimpan';
     } catch (error) {
       msg.textContent = error.message;
     }
@@ -734,21 +801,24 @@
 
   // ---------- Navigasi & render ----------
   const PAGES = { kasir: 'Kasir', dashboard: 'Dashboard', meja: 'QR Meja', transaksi: 'Transaksi', produk: 'Produk', laporan: 'Laporan', pengguna: 'Pengguna', pengaturan: 'Pengaturan' };
-  const allowed = () => MENUS[role()] || [];
+  const allowed = () => (MENUS[role()] || []).filter((page) => plan === 'pro' || (page !== 'meja' && page !== 'laporan'));
   const current = () => (allowed().includes(location.hash.slice(1)) ? location.hash.slice(1) : allowed()[0]);
 
   function render() {
     const name = current();
     if (!name) return;
     for (const link of document.querySelectorAll('nav a')) link.hidden = !allowed().includes(link.hash.slice(1));
+    // Judul kelompok ikut hilang jika peran ini tidak punya menu di dalamnya.
+    for (const group of document.querySelectorAll('.nav-group')) group.hidden = [...group.querySelectorAll('a')].every((a) => a.hidden);
     $('who').replaceChildren(html('strong', { textContent: profile.user.name }), html('span', { textContent: ROLE_NAMES[role()] }));
+    tick(); // nama pengguna langsung muncul di sapaan
     for (const id of ['add-product', 'add-category']) $(id).hidden = role() !== 'owner';
     $('sound').hidden = !canSell();
     for (const key of Object.keys(PAGES)) $('page-' + key).hidden = key !== name;
     for (const link of document.querySelectorAll('nav a')) link.classList.toggle('active', link.hash === '#' + name);
     $('title').textContent = PAGES[name];
     $('filters').hidden = !['dashboard', 'transaksi'].includes(name);
-    document.title = 'POS Cerdik — ' + PAGES[name];
+    document.title = 'Cerdik Pos — ' + PAGES[name];
     $('tooltip').style.display = 'none';
     renderPayAlert();
     if (name === 'kasir') {

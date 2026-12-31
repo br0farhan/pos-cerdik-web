@@ -3,34 +3,69 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>POS Cerdik — Dashboard</title>
-  <link rel="icon" href="img/logo.png">
+  <title>Cerdik Pos — Dashboard</title>
+  <link rel="icon" href="img/brand/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="img/brand/apple-touch-icon.png">
+  <meta name="theme-color" content="#474e9f">
+  <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="styles.css">
   <script src="theme.js"></script>
 </head>
 <body>
   <form id="login" class="login" hidden>
-    <img src="img/logo.png" alt="Cerdik Digital">
-    <h1>Masuk ke POS Cerdik</h1>
-    <label>Nomor telepon <input name="phone" inputmode="tel" autocomplete="username" required></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-    <p class="error" role="alert"></p>
-    <button class="primary">Masuk</button>
+    <aside class="login-brand">
+      <div class="lockup"><img src="img/brand/icon.svg" alt=""><div><strong>cerdik<span class="brand-accent">pos</span></strong><span>by cerdikdigital.id</span></div></div>
+      <div class="login-hero">
+        <h2>Jualan lebih rapi, <em>keputusan lebih cerdik.</em></h2>
+        <p>Cerdik Pos adalah aplikasi kasir untuk warung, kafe, dan restoran: terima pesanan, catat pembayaran, dan pantau penjualan dari satu tempat.</p>
+        <ul>
+          <li><div><b>Kasir cepat</b><span>Di web dan aplikasi HP, tunai, QRIS, atau transfer</span></div></li>
+          <li><div><b>Pesan lewat QR meja</b><span>Pelanggan memesan sendiri, kasir langsung dapat notifikasi</span></div></li>
+          <li><div><b>Laporan langsung</b><span>Penjualan, produk terlaris, dan cara bayar</span></div></li>
+          <li><div><b>Akses per peran</b><span>Owner, finance, dan kasir punya hak masing-masing</span></div></li>
+        </ul>
+      </div>
+    </aside>
+    <div class="login-main">
+      <div class="login-box">
+        <img class="login-logo" src="img/brand/icon.svg" alt="">
+        <h1>Masuk ke cerdik<span class="brand-accent">pos</span></h1>
+        <p class="login-sub">Masukkan nomor telepon dan password</p>
+        <label>Nomor telepon
+          <span class="field"><input name="phone" inputmode="tel" autocomplete="username" placeholder="08…" required></span>
+        </label>
+        <label>Password
+          <span class="field"><input name="password" type="password" autocomplete="current-password" placeholder="Masukkan password" required><button type="button" id="eye" aria-label="Tampilkan password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6"/></svg></button></span>
+        </label>
+        <p class="error" role="alert"></p>
+        <button class="primary">Masuk</button>
+      </div>
+    </div>
   </form>
+
+  <div id="loading" class="loading-screen" role="status" hidden><span class="spinner"></span>Memuat data…</div>
 
   <div id="app" hidden>
     <aside id="sidebar">
-      <div class="brand"><img src="img/logo.png" alt="Cerdik Digital"><span>POS Cerdik</span></div>
-      <p class="menu-title">MENU</p>
+      <div class="brand"><img src="img/brand/icon.svg" alt=""><span class="wordmark">cerdik<span class="brand-accent">pos</span></span></div>
       <nav>
-        <a href="#kasir">⊕ Kasir</a>
-        <a href="#dashboard">▦ Dashboard</a>
-        <a href="#meja">▣ QR Meja</a>
-        <a href="#transaksi">☰ Transaksi</a>
-        <a href="#produk">◫ Produk</a>
-        <a href="#laporan">⎙ Laporan</a>
-        <a href="#pengguna">☺ Pengguna</a>
-        <a href="#pengaturan">⚙ Pengaturan</a>
+        <div class="nav-group">
+          <p class="menu-title">Penjualan</p>
+          <a href="#kasir">Kasir</a>
+          <a href="#meja">QR Meja</a>
+          <a href="#transaksi">Transaksi</a>
+        </div>
+        <div class="nav-group">
+          <p class="menu-title">Analisa</p>
+          <a href="#dashboard">Dashboard</a>
+          <a href="#laporan">Laporan</a>
+        </div>
+        <div class="nav-group">
+          <p class="menu-title">Kelola toko</p>
+          <a href="#produk">Produk</a>
+          <a href="#pengguna">Pengguna</a>
+          <a href="#pengaturan">Pengaturan</a>
+        </div>
       </nav>
       <p id="who"></p>
       <button id="logout" class="ghost">Keluar</button>
@@ -38,16 +73,26 @@
     <div id="backdrop"></div>
 
     <main>
-      <header>
+      <header class="topbar">
         <button id="menu" class="ghost" aria-label="Buka menu">☰</button>
-        <h1 id="title">Dashboard</h1>
-        <span id="live" class="live">● Menghubungkan…</span>
-        <button type="button" id="sound" class="ghost"></button>
-        <button type="button" class="ghost" data-theme-toggle></button>
+        <div class="topbar-title">
+          <p id="greeting"></p>
+          <h1 id="title">Dashboard</h1>
+          <span id="live" class="live">● Menghubungkan…</span>
+        </div>
+        <div class="clock">
+          <time id="clock">--:--:--</time>
+          <span id="today"></span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" id="sound" class="ghost"></button>
+          <button type="button" class="ghost" data-theme-toggle></button>
+        </div>
       </header>
 
       <div id="pay-alert" class="pay-alert" hidden role="alert"></div>
 
+      <p id="subscription" class="sub-warning" role="alert" hidden></p>
       <div id="filters" class="filters">
         <label>Periode
           <select id="range">
@@ -158,43 +203,81 @@
           <label data-for="monthly">Bulan <input type="month" id="r-month"></label>
           <label data-for="range">Dari <input type="date" id="r-from"></label>
           <label data-for="range">Sampai <input type="date" id="r-to"></label>
-          <button id="r-print" class="primary">⎙ Cetak A4 / Simpan PDF</button>
+          <button id="r-print" class="primary">Cetak A4 / Simpan PDF</button>
         </div>
         <div class="paper-scroll"><div id="report" class="paper"></div></div>
       </section>
 
       <section id="page-pengaturan" class="page" hidden>
-        <form id="settings-form" class="card settings">
-          <h2>Pajak &amp; service pada struk</h2>
-          <p class="hint">Berlaku di aplikasi kasir HP, kasir website, struk cetak, dan pesanan QR meja. Aplikasi HP memakai pengaturan baru setelah sinkron atau login ulang.</p>
-          <div class="two">
-            <div>
-              <label class="check"><input name="tax_feature" type="checkbox"> Aktifkan pajak (PB)</label>
-              <label>Persentase pajak (%) <input name="tax_percentage" type="number" min="0" max="100" step="1"></label>
+        <form id="settings-form" class="settings">
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" data-tab="harga" aria-selected="true">Pajak &amp; Service</button>
+            <button type="button" role="tab" data-tab="bayar" aria-selected="false">Cara Bayar</button>
+            <button type="button" role="tab" data-tab="ulasan" aria-selected="false">Ulasan Google</button>
+          </div>
+
+          <div class="tab-panel split" data-panel="harga" role="tabpanel">
+            <div class="stack">
+              <p class="hint">Berlaku di kasir HP, kasir website, struk, dan pesanan QR meja. Aplikasi HP memakai pengaturan baru setelah sinkron atau login ulang.</p>
+              <div class="card opt">
+                <label class="opt-head">
+                <span><b>Pajak (PB)</b><small>Persentase dari subtotal</small></span>
+                <input name="tax_feature" type="checkbox" role="switch" class="switch">
+              </label>
+                <div class="opt-body"><label>Persentase pajak (%) <input name="tax_percentage" type="number" min="0" max="100" step="1"></label></div>
+              </div>
+              <div class="card opt">
+                <label class="opt-head">
+                <span><b>Service charge</b><small>Nominal tetap per pesanan</small></span>
+                <input name="service_feature" type="checkbox" role="switch" class="switch">
+              </label>
+                <div class="opt-body"><label>Service per pesanan (Rp) <input name="service_amount" type="text" inputmode="numeric" autocomplete="off" placeholder="Rp 0"></label></div>
+              </div>
             </div>
-            <div>
-              <label class="check"><input name="service_feature" type="checkbox"> Aktifkan service charge</label>
-              <label>Service per pesanan (Rp) <input name="service_amount" type="text" inputmode="numeric" autocomplete="off" placeholder="Rp 0"></label>
+            <div class="card receipt">
+              <b>Contoh struk</b>
+              <div id="settings-preview"></div>
             </div>
           </div>
-          <h2>Cara bayar pelanggan (QR meja)</h2>
-          <p class="hint">Ditampilkan ke pelanggan setelah mengirim pesanan. Kasir tetap yang menandai pesanan lunas.</p>
-          <label class="check"><input name="pay_cashier" type="checkbox"> Bayar di kasir / panggil kasir</label>
-          <label class="check"><input name="pay_qris" type="checkbox"> QRIS (gambar QR dari Anda)</label>
-          <div class="pay-sub">
-            <img id="qris-preview" alt="QRIS" hidden>
-            <label>Gambar QRIS (PNG/JPG/WEBP, maks 2 MB) <input name="qris_photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
-            <label class="check"><input name="remove_qris" type="checkbox"> Hapus gambar QRIS</label>
+
+          <div class="tab-panel stack" data-panel="bayar" role="tabpanel" hidden>
+            <p class="hint">Pilihan yang dilihat pelanggan setelah memesan lewat QR meja. Minimal satu harus aktif. Kasir tetap yang menandai lunas.</p>
+            <div class="card opt">
+              <label class="opt-head">
+                <span><b>Bayar di kasir</b><small>Pelanggan memanggil kasir atau datang ke kasir</small></span>
+                <input name="pay_cashier" type="checkbox" role="switch" class="switch">
+              </label>
+            </div>
+            <div class="card opt">
+              <label class="opt-head">
+                <span><b>QRIS</b><small>Pelanggan memindai gambar QRIS milik toko</small></span>
+                <input name="pay_qris" type="checkbox" role="switch" class="switch">
+              </label>
+              <div class="opt-body">
+                <img id="qris-preview" alt="QRIS" hidden>
+                <label>Gambar QRIS (PNG/JPG/WEBP, maks 2 MB) <input name="qris_photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+                <label class="check"><input name="remove_qris" type="checkbox"> Hapus gambar QRIS</label>
+              </div>
+            </div>
+            <div class="card opt">
+              <label class="opt-head">
+                <span><b>Transfer bank / virtual account</b><small>Nomor rekening diisi manual</small></span>
+                <input name="pay_va" type="checkbox" role="switch" class="switch">
+              </label>
+              <div class="opt-body"><div id="va-list"></div><button type="button" id="va-add" class="ghost">+ Tambah rekening</button></div>
+            </div>
+            <p class="hint">Payment gateway belum tersedia: butuh akun penyedia dan API key.</p>
           </div>
-          <label class="check"><input name="pay_va" type="checkbox"> Virtual account / transfer bank (diisi manual)</label>
-          <div class="pay-sub"><div id="va-list"></div><button type="button" id="va-add" class="ghost">+ Tambah rekening</button></div>
-          <label class="check"><input type="checkbox" disabled> Payment gateway (belum tersedia: butuh akun penyedia dan API key)</label>
-          <h2>Ulasan Google Maps</h2>
-          <p class="hint">Ditampilkan ke pelanggan QR meja sebelum membayar. Kosongkan untuk menyembunyikan.</p>
-          <label>Link ulasan Google Maps <input name="google_review_url" type="url" maxlength="500" placeholder="https://g.page/r/…/review"></label>
-          <p id="settings-preview" class="hint"></p>
-          <p id="settings-msg" class="error" role="alert"></p>
-          <div class="actions"><button class="primary">Simpan pengaturan</button></div>
+
+          <div class="tab-panel stack" data-panel="ulasan" role="tabpanel" hidden>
+            <p class="hint">Ditampilkan ke pelanggan QR meja sebelum membayar. Kosongkan untuk menyembunyikan.</p>
+            <div class="card stack"><label>Link ulasan Google Maps <input name="google_review_url" type="url" maxlength="500" placeholder="https://g.page/r/…/review"></label></div>
+          </div>
+
+          <div class="save-bar">
+            <p id="settings-msg" class="error" role="alert"></p>
+            <button class="primary">Simpan pengaturan</button>
+          </div>
         </form>
       </section>
 
@@ -249,7 +332,7 @@
       <label>Nama <input name="name" required maxlength="80" autocomplete="off"></label>
       <label>Nomor telepon (untuk login) <input name="phone" inputmode="numeric" pattern="[0-9]{8,15}" required autocomplete="off"></label>
       <label>Peran <select name="role"><option value="kasir">Kasir</option><option value="finance">Finance</option><option value="owner">Owner</option></select></label>
-      <label>Password <input name="password" type="password" minlength="6" autocomplete="new-password"></label>
+      <label>Password <input name="password" type="password" minlength="8" autocomplete="new-password"></label>
       <label class="check"><input name="is_active" type="checkbox" checked> Akun aktif</label>
       <p class="error" role="alert"></p>
       <div class="actions">
