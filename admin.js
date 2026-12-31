@@ -10,6 +10,7 @@ const { clientIp, LOOPBACK } = require('./client-ip');
 const { seed } = require('./seed');
 
 const GRACE_DAYS = 7;
+const UNLIMITED = '2099-12-31'; // "Jadikan Pro": aktif sampai diubah lagi
 const SESSION_HOURS = 12;
 // Satuan periode perpanjangan: nama kolom make_interval dan batas maksimalnya.
 const UNITS = { hari: ['days', 365], bulan: ['months', 36], tahun: ['years', 5] };
@@ -198,6 +199,11 @@ async function change(adminId, tenantId, action, body) {
         [tenantId, adminId, period, amount, old.paid_until, until],
       );
       await audit(client, adminId, 'perpanjang', tenantId, { ket: `${period} · Rp ${amount.toLocaleString('id-ID')} · sampai ${until}`, amount, dari: old.paid_until, sampai: until });
+    } else if (action === 'pro' || action === 'gratis') {
+      // Saklar paket tanpa pembayaran. Gratis = tanggalnya dibuat sudah lewat masa tenggang.
+      const until = action === 'pro' ? `'${UNLIMITED}'::date` : `${TODAY} - ${GRACE_DAYS + 1}`;
+      await client.query(`UPDATE tenants SET paid_until = ${until}, status = CASE WHEN status='suspended' THEN status ELSE 'active' END WHERE id=$1`, [tenantId]);
+      await audit(client, adminId, action === 'pro' ? 'jadikan_pro' : 'jadikan_gratis', tenantId, { ket: `sebelumnya sampai ${old.paid_until}`, dari: old.paid_until });
     } else {
       const status = action === 'suspend' ? 'suspended' : 'active';
       await client.query('UPDATE tenants SET status=$2 WHERE id=$1', [tenantId, status]);
@@ -286,20 +292,40 @@ const everything = async (only) => ({
   ).rows,
 });
 
-async function handle(req, route, body) {
+// Sesi panel: dipakai semua rute admin selain login.
+async function authenticate(req) {
   const ip = clientIp(req);
   // Bawaan: panel hanya bisa dibuka dari komputer server (belum ada HTTPS).
   if (process.env.ADMIN_REMOTE !== '1' && !LOOPBACK.includes(ip)) {
     throw new AdminError(403, 'Panel Super Admin hanya bisa dibuka dari komputer server');
   }
-  if (req.method === 'POST' && route === 'login') return login(ip, body);
   const hash = store.hashToken((req.headers.authorization || '').replace(/^Bearer /, ''));
   const { rows } = await pool.query(
     'SELECT a.id, a.role, a.name FROM sessions s JOIN platform_admins a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at > now() AND a.is_active',
     [hash],
   );
   if (!rows.length) throw new AdminError(401, 'Sesi berakhir, silakan masuk lagi');
-  const me = rows[0];
+  return { ...rows[0], hash };
+}
+
+async function requireSuper(req) {
+  const me = await authenticate(req);
+  if (me.role !== 'superadmin') throw new AdminError(403, 'Hanya Super Admin');
+  return me;
+}
+
+const note = (adminId, action) => store.transaction(pool, (client) => audit(client, adminId, action, null, {}));
+
+async function handle(req, route, body) {
+  const ip = clientIp(req);
+  if (req.method === 'POST' && route === 'login') {
+    if (process.env.ADMIN_REMOTE !== '1' && !LOOPBACK.includes(ip)) {
+      throw new AdminError(403, 'Panel Super Admin hanya bisa dibuka dari komputer server');
+    }
+    return login(ip, body);
+  }
+  const me = await authenticate(req);
+  const { hash } = me;
   const superOnly = () => {
     if (me.role !== 'superadmin') throw new AdminError(403, 'Hanya Super Admin');
   };
@@ -317,7 +343,7 @@ async function handle(req, route, body) {
     await savePricing(me.id, body);
     return overview(me);
   }
-  const match = /^tenants\/([\w-]+)\/(extend|suspend|activate)$/.exec(route);
+  const match = /^tenants\/([\w-]+)\/(extend|pro|gratis|suspend|activate)$/.exec(route);
   if (req.method === 'POST' && match) {
     if (match[2] !== 'extend') superOnly();
     await change(me.id, match[1], match[2], body);
@@ -337,4 +363,4 @@ async function handle(req, route, body) {
   throw new AdminError(404, 'Alamat API tidak ditemukan');
 }
 
-module.exports = { AdminError, init, handle, subscription, record, pricing };
+module.exports = { AdminError, init, handle, subscription, record, pricing, requireSuper, note };

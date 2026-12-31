@@ -98,16 +98,21 @@
     const toggle = el('button', { type: 'button', className: 'ghost', textContent: frozen ? 'Aktifkan' : 'Bekukan' });
     toggle.onclick = () => act(t, frozen ? 'activate' : 'suspend', {},
       frozen ? `Aktifkan kembali ${t.name}?` : `Bekukan ${t.name}? Semua penggunanya tidak bisa memakai aplikasi.`);
-    // Lebih dari 10 tahun dianggap tanpa batas.
-    const left = t.state === 'gratis' ? 'Paket Gratis' : t.days_left > 3650 ? 'Tanpa batas' : t.days_left < 0 ? 'Masa tenggang' : `${count(t.days_left)} hari lagi`;
+    const free = t.state === 'gratis';
+    const unlimited = !free && t.days_left > 3650; // lebih dari 10 tahun dianggap tanpa batas
+    const plan = el('button', { type: 'button', className: 'ghost', textContent: free ? 'Jadikan Pro' : 'Jadikan Gratis' });
+    plan.onclick = () => act(t, free ? 'pro' : 'gratis', {}, free
+      ? `Jadikan ${t.name} Pro? Berlaku tanpa batas waktu dan tidak dicatat sebagai pembayaran.`
+      : `Jadikan ${t.name} Gratis?${unlimited ? '' : ` Sisa masa Pro sampai ${date(t.paid_until)} dihapus.`} QR meja dan laporan langsung nonaktif.`);
+    const left = free ? 'Paket Gratis' : unlimited ? 'Pro tanpa batas' : t.days_left < 0 ? 'Masa tenggang' : `${count(t.days_left)} hari lagi`;
     return el('article', { className: 'store state-' + t.state },
       el('span', { className: `avatar tone-${hue}`, textContent: initials }),
       el('div', { className: 'store-name' }, el('b', { textContent: t.name }), el('small', { textContent: t.owner_phone || '-' })),
       el('span', { className: 'pill', textContent: STATES[t.state] }),
-      stat(left, t.state === 'gratis' ? 'belum berlangganan' : `Pro s.d. ${date(t.paid_until)}`),
+      stat(left, free ? 'belum berlangganan' : unlimited ? 'sampai diubah ke Gratis' : `Pro s.d. ${date(t.paid_until)}`),
       stat(count(t.users), 'pengguna'),
       stat(count(t.orders), 'pesanan'),
-      el('div', { className: 'row-actions' }, extend, ...(isSuper() ? [toggle] : [])));
+      el('div', { className: 'row-actions' }, ...(unlimited ? [] : [extend]), ...(isSuper() ? [...(frozen ? [] : [plan]), toggle] : [])));
   }
 
   function renderTenants() {
@@ -127,17 +132,17 @@
     if (!list.length) $('tenants').replaceChildren(el('p', { className: 'empty', textContent: 'Tidak ada toko di sini' }));
   }
 
-  const MODULES = { ringkasan: 'Ringkasan', toko: 'Toko & masa aktif', pembayaran: 'Pembayaran', harga: 'Harga & paket', tim: 'Tim admin', aktivitas: 'Aktivitas' };
+  const MODULES = { ringkasan: 'Ringkasan', toko: 'Toko & masa aktif', pembayaran: 'Pembayaran', harga: 'Harga & paket', tim: 'Tim admin', aktivitas: 'Aktivitas', panduan: 'Buku panduan' };
   const SOURCES = { qr: 'QR meja', web: 'Kasir website', app: 'Aplikasi HP' };
-  const ROLES = { owner: 'Owner', manager: 'Manager', finance: 'Finance', kasir: 'Kasir', superadmin: 'Super Admin', admin: 'Admin' };
-  const ACTIONS = { tambah_admin: 'Tambah admin', nonaktifkan_admin: 'Nonaktifkan admin', aktifkan_admin: 'Aktifkan admin', password_admin: 'Ganti password admin', ubah_harga: 'Ubah harga', perpanjang: 'Perpanjang', tambah_toko: 'Tambah toko', ubah_tanggal: 'Ubah tanggal habis', bekukan: 'Bekukan toko', aktifkan: 'Aktifkan toko' };
+  const ROLES = { owner: 'Owner', leader: 'Leader', manager: 'Manager', finance: 'Finance', kasir: 'Kasir', superadmin: 'Super Admin', admin: 'Admin' };
+  const ACTIONS = { tambah_admin: 'Tambah admin', nonaktifkan_admin: 'Nonaktifkan admin', aktifkan_admin: 'Aktifkan admin', password_admin: 'Ganti password admin', ubah_harga: 'Ubah harga', unggah_panduan: 'Unggah panduan', hapus_panduan: 'Hapus panduan', perpanjang: 'Perpanjang', jadikan_pro: 'Jadikan Pro', jadikan_gratis: 'Jadikan Gratis', tambah_toko: 'Tambah toko', ubah_tanggal: 'Ubah tanggal habis', bekukan: 'Bekukan toko', aktifkan: 'Aktifkan toko' };
   const count = (n) => Number(n).toLocaleString('id-ID');
   let latest = null;
 
   const isSuper = () => latest?.me.role === 'superadmin';
   const current = () => {
     const name = location.hash.slice(1);
-    return MODULES[name] && (isSuper() || (name !== 'harga' && name !== 'tim')) ? name : 'ringkasan';
+    return MODULES[name] && (isSuper() || !['harga', 'tim', 'panduan'].includes(name)) ? name : 'ringkasan';
   };
   function showModule() {
     const name = current();
@@ -265,11 +270,67 @@
     }
   });
 
+  // ---------- Buku panduan ----------
+  function renderGuide({ custom }) {
+    $('guide-status').textContent = custom
+      ? `Dipakai: PDF unggahan (${(custom.size / 1048576).toFixed(1)} MB, ${new Date(custom.updated).toLocaleDateString('id-ID', { dateStyle: 'long' })})`
+      : 'Dipakai: panduan bawaan';
+    $('guide-remove').hidden = !custom;
+    showPreview(custom).catch((error) => ($('guide-preview').textContent = error.message));
+  }
+
+  // Isi yang sedang dilihat Owner. Dimuat ulang hanya bila panduannya berganti.
+  let previewed = null;
+  async function showPreview(custom) {
+    const key = custom ? String(custom.updated) : 'bawaan';
+    if (key === previewed) return;
+    previewed = key;
+    const file = async (name) => {
+      const response = await fetch(API + 'guide/' + name, { headers: { Authorization: 'Bearer ' + token } });
+      if (!response.ok) throw new Error('Pratinjau tidak bisa dimuat');
+      return response;
+    };
+    const blobUrl = async (name) => URL.createObjectURL(await (await file(name)).blob());
+    if (custom) {
+      const url = await blobUrl('custom.pdf');
+      $('guide-preview').replaceChildren(el('a', { href: url, download: 'Panduan.pdf', textContent: 'Unduh PDF yang sedang dipakai' }));
+      return;
+    }
+    const { pages } = await (await file('index.json')).json();
+    const images = await Promise.all(pages.map(async (title, i) => el('a', { href: await blobUrl(`hal-${i + 1}.jpg`), target: '_blank', title }, )));
+    images.forEach((link, i) => link.append(el('img', { src: link.href, alt: pages[i] }), el('small', { textContent: `${i + 1}. ${pages[i]}` })));
+    $('guide-preview').replaceChildren(...images);
+  }
+
+  async function saveGuide(body) {
+    const form = $('guide-form');
+    const error = form.querySelector('.error');
+    error.textContent = '';
+    for (const button of form.querySelectorAll('button')) button.disabled = true;
+    try {
+      renderGuide(await api('guide', body));
+      form.reset();
+    } catch (problem) {
+      error.textContent = problem.message;
+    }
+    for (const button of form.querySelectorAll('button')) button.disabled = false;
+  }
+
+  $('guide-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const file = event.target.elements.pdf.files[0];
+    const reader = new FileReader();
+    reader.onload = () => saveGuide({ pdf: reader.result });
+    reader.readAsDataURL(file);
+  });
+  $('guide-remove').onclick = () => confirm('Kembali ke panduan bawaan? PDF unggahan akan dihapus.') && saveGuide({ remove: true });
+
   function render(data) {
     latest = data;
     $('my-role').textContent = `${ROLES[data.me.role].toUpperCase()} · ${data.me.name}`;
     for (const link of document.querySelectorAll('.super-only')) link.hidden = !isSuper();
     if (isSuper()) renderAdmins(data.admins);
+    if (isSuper()) api('guide').then(renderGuide).catch(() => {});
     renderPricing(data.pricing);
     renderStats(data.stats);
     $('latest').replaceChildren(...data.activity.slice(0, 5).map((a) =>

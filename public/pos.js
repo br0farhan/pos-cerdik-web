@@ -295,7 +295,8 @@ const Pos = (() => {
   const center = (text, strong) => html('p', { className: strong ? 'strong' : '', textContent: text });
 
   function showReceipt(heading, content) {
-    $('receipt-body').replaceChildren(center(merchant().name, true), center(merchant().address), rule(), ...content);
+    const logo = storeLogo(merchant());
+    $('receipt-body').replaceChildren(...(logo ? [html('img', { src: logo, alt: '', className: 'r-logo' })] : []), center(merchant().name, true), center(merchant().address), rule(), ...content);
     $('receipt-title').textContent = heading;
     $('receipt-dialog').showModal();
   }

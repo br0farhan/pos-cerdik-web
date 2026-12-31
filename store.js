@@ -20,7 +20,7 @@ const ORDER_FIELDS = [
   'invoice_no', 'status', 'source', 'order_type', 'customer_name', 'customer_phone', 'table_no', 'transaction_at',
   'tax_percentage', 'discount_percentage', 'service_percentage', 'subtotal_amount', 'void_amount', 'discount_amount',
   'tax_amount', 'service_amount', 'total_amount', 'net_amount', 'paid_amount', 'return_amount', 'payment_method',
-  'payment_reference', 'pay_intent', 'call_cashier_at', 'paid_at', 'notes',
+  'payment_reference', 'pay_intent', 'call_cashier_at', 'paid_at', 'notes', 'refund',
 ];
 const pick = (object, fields) => Object.fromEntries(fields.map((f) => [f, object[f] ?? null]));
 

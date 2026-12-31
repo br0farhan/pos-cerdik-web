@@ -1,19 +1,25 @@
 // Akun pengguna, sesi login, dan hak akses per peran.
 const crypto = require('crypto');
 
-const ROLES = ['owner', 'finance', 'kasir'];
+const ROLES = ['owner', 'leader', 'finance', 'kasir'];
 const ALL = ROLES;
-const CASHIER = ['owner', 'kasir'];
+const CASHIER = ['owner', 'leader', 'kasir'];
+// Owner dan Leader mengelola produk serta akun; batas Leader diperiksa lagi di server.js.
+const MANAGER = ['owner', 'leader'];
 const OWNER = ['owner'];
+const APPROVER = ['owner', 'leader', 'finance'];
 const SESSION_DAYS = 30;
 
 // Siapa yang boleh memanggil apa. Rute yang tidak terdaftar hanya untuk owner.
 function allowedRoles(method, route) {
   // QR meja dikelola kasir; alamatnya berisi token pemesanan, jadi finance tidak perlu melihatnya.
   if (route === 'tables' || route.startsWith('tables/')) return CASHIER;
-  if (method === 'GET') return route === 'users' ? OWNER : ALL;
+  if (method === 'GET') return route === 'users' || route.startsWith('guide/') ? MANAGER : ALL;
   if (route === 'logout') return ALL;
+  // Persetujuan refund: yang memutuskan bukan orang yang berjualan.
+  if (route.startsWith('refunds/')) return APPROVER;
   if (route === 'sync-transactions' || route.startsWith('update-transaction-status/')) return CASHIER;
+  if (/^(users|products|categories)(\/|$)/.test(route)) return MANAGER;
   return OWNER;
 }
 

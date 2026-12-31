@@ -19,6 +19,33 @@ const HOST = process.env.HOST || undefined;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const GUIDE_DIR = path.join(__dirname, 'guide'); // buku panduan bawaan, hanya untuk Owner yang masuk
+const GUIDE_PDF = path.join(DATA_DIR, 'panduan.pdf'); // unggahan Super Admin; bila ada, menggantikan bawaan
+const GUIDE_MAX = 10 * 1024 * 1024;
+
+const guideInfo = () => {
+  const stat = fs.existsSync(GUIDE_PDF) && fs.statSync(GUIDE_PDF);
+  return { custom: stat ? { size: stat.size, updated: Math.round(stat.mtimeMs) } : null };
+};
+
+async function manageGuide(req) {
+  const me = await admin.requireSuper(req); // diperiksa dulu, sebelum badan besar dibaca
+  if (req.method === 'GET') return guideInfo();
+  const body = await parseBody(req, Math.ceil(GUIDE_MAX * 1.4));
+  if (body.remove) {
+    fs.rmSync(GUIDE_PDF, { force: true });
+    await admin.note(me.id, 'hapus_panduan');
+    return guideInfo();
+  }
+  const match = /^data:application\/pdf;base64,([A-Za-z0-9+/=]+)$/.exec(String(body.pdf || ''));
+  const file = match && Buffer.from(match[1], 'base64');
+  if (!file || file.subarray(0, 5).toString() !== '%PDF-') throw new HttpError(422, 'Berkas harus PDF');
+  if (file.length > GUIDE_MAX) throw new HttpError(422, 'Ukuran PDF maksimal 10 MB');
+  fs.writeFileSync(`${GUIDE_PDF}.baru`, file);
+  fs.renameSync(`${GUIDE_PDF}.baru`, GUIDE_PDF);
+  await admin.note(me.id, 'unggah_panduan');
+  return guideInfo();
+}
 const MAX_BODY = 4 * 1024 * 1024;
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -87,13 +114,13 @@ function send(res, status, message, data = null) {
   res.end(JSON.stringify({ success: status < 300, message, data }));
 }
 
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
         reject(new HttpError(413, 'Data terlalu besar'));
         req.destroy();
       } else chunks.push(chunk);
@@ -104,8 +131,8 @@ function readBody(req) {
 }
 
 // Aplikasi mobile mengirim JSON atau multipart (form-data berisi teks).
-async function parseBody(req) {
-  const raw = (await readBody(req)).toString('utf8');
+async function parseBody(req, limit) {
+  const raw = (await readBody(req, limit)).toString('utf8');
   if (!raw) return {};
   const type = req.headers['content-type'] || '';
   const boundary = /boundary=(?:"([^"]+)"|([^;]+))/.exec(type);
@@ -224,6 +251,37 @@ function updateStatus(status, body) {
   return true;
 }
 
+// ---------- Refund: Kasir mengajukan, Owner atau Finance memutuskan ----------
+function findOrder(id) {
+  const order = db.orders.find((o) => o.local_app_id === id);
+  if (!order) throw new HttpError(404, 'Transaksi tidak ditemukan');
+  return order;
+}
+
+// Mengembalikan false bila sudah diajukan sebelumnya (mis. HP mengirim ulang).
+function requestRefund(user, body) {
+  const order = findOrder(body.local_app_id);
+  if (order.status === 'refunded' || order.refund?.status === 'pending') return false;
+  if (order.status !== 'paid') throw new HttpError(422, 'Hanya transaksi lunas yang bisa direfund');
+  const reason = text(body.reason, 300);
+  if (!reason) throw new HttpError(422, 'Alasan refund wajib diisi');
+  order.refund = { status: 'pending', reason, by: user.id, by_name: user.name, at: new Date().toISOString() };
+  order.last_updated_at = now();
+  return true;
+}
+
+function decideRefund(user, approve, body) {
+  const order = findOrder(body.local_app_id);
+  if (order.refund?.status !== 'pending') throw new HttpError(422, 'Tidak ada pengajuan refund yang menunggu');
+  if (approve) updateStatus('refunded', { local_app_id: order.local_app_id, reason: order.refund.reason });
+  order.refund = {
+    ...order.refund, status: approve ? 'approved' : 'rejected',
+    decided_by: user.id, decided_name: user.name, decided_at: new Date().toISOString(), note: text(body.note, 300),
+  };
+  order.last_updated_at = now();
+  return order;
+}
+
 // ---------- Laporan ----------
 function statistics(orders) {
   const paid = orders.filter((o) => o.status === 'paid');
@@ -328,6 +386,8 @@ function saveSettings(body) {
   if (taxOn && tax <= 0) throw new HttpError(422, 'Isi persentase pajak lebih dari 0 atau matikan pajak');
   if (serviceOn && service <= 0) throw new HttpError(422, 'Isi nominal service lebih dari 0 atau matikan service');
   const options = paymentOptions(body, merchant.payment_options);
+  if (body.remove_logo) merchant.receipt_logo = null;
+  if (body.logo_data) merchant.receipt_logo = storePhoto(body.logo_data);
   Object.assign(merchant, {
     payment_options: options,
     tax_feature: taxOn,
@@ -421,6 +481,11 @@ function revoke(userId) {
   for (const [res, client] of clients) if (client.userId === userId && client.tenantId === current().tenantId) res.end();
 }
 
+// Leader hanya boleh mengurus akun Kasir.
+function requireOwner(actor) {
+  if (actor.role !== 'owner') throw new HttpError(403, 'Leader hanya bisa mengelola akun Kasir');
+}
+
 function saveUser(body, existing, actor) {
   const name = text(body.name, 80);
   const phone = text(body.phone, 20);
@@ -430,6 +495,7 @@ function saveUser(body, existing, actor) {
   if (!name) throw new HttpError(422, 'Nama wajib diisi');
   if (!/^\d{8,15}$/.test(phone)) throw new HttpError(422, 'Nomor telepon harus 8-15 angka');
   if (!auth.ROLES.includes(role)) throw new HttpError(422, 'Pilih peran');
+  if (role !== 'kasir' || (existing && existing.role !== 'kasir')) requireOwner(actor);
   if (db.users.some((u) => u.phone === phone && u !== existing)) throw new HttpError(422, 'Nomor telepon sudah dipakai');
   if ((!existing || password) && password.length < 8) throw new HttpError(422, 'Password minimal 8 karakter');
   // Mencegah owner mengunci dirinya sendiri.
@@ -539,6 +605,9 @@ async function authorized(req, res, url, route, sessionKey) {
   }
 
   if (req.method === 'GET') {
+    if (route === 'guide/info') return send(res, 200, 'OK', guideInfo());
+    if (route === 'guide/custom.pdf') return serveFile(res, DATA_DIR, 'panduan.pdf');
+    if (route.startsWith('guide/')) return serveFile(res, GUIDE_DIR, route.slice('guide/'.length));
     switch (route) {
       case 'events':
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -551,11 +620,12 @@ async function authorized(req, res, url, route, sessionKey) {
       case 'data/user':
         return send(res, 200, 'OK', { ...auth.publicUser(user), hwid: req.headers.hwid || 'web' });
       case 'users':
-        return send(res, 200, 'OK', db.users.map(auth.publicUser));
+        return send(res, 200, 'OK', db.users.filter((u) => user.role === 'owner' || u.role === 'kasir').map(auth.publicUser));
       case 'data/branch':
         return send(res, 200, 'OK', db.branch);
       case 'data/merchant':
-        return send(res, 200, 'OK', db.merchant);
+        // Aplikasi HP mengambil logo lewat alamat lengkap.
+        return send(res, 200, 'OK', { ...db.merchant, receipt_logo: db.merchant.receipt_logo ? publicBase(req) + db.merchant.receipt_logo : null });
       case 'data/categories':
         return send(res, 200, 'OK', db.categories);
       case 'data/products': {
@@ -612,12 +682,31 @@ async function authorized(req, res, url, route, sessionKey) {
     const status = /^update-transaction-status\/(paid|cancelled|refunded)$/.exec(route);
     if (status) {
       const body = await parseBody(req);
+      if (status[1] === 'refunded' && user.role === 'kasir') {
+        if (requestRefund(user, body)) {
+          await changed('orders');
+          await record(user, 'Mengajukan refund', `${text(body.local_app_id, 40)} · ${text(body.reason, 120)}`);
+        }
+        return send(res, 200, 'Pengajuan refund dikirim. Menunggu persetujuan Owner atau Finance.');
+      }
       if (!updateStatus(status[1], body)) return send(res, 200, 'Status diperbarui');
-      await changed('orders');
       const order = db.orders.find((o) => o.local_app_id === body.local_app_id);
+      // Owner yang langsung refund sekaligus menjawab pengajuan yang menunggu.
+      if (status[1] === 'refunded' && order.refund?.status === 'pending') {
+        order.refund = { ...order.refund, status: 'approved', decided_by: user.id, decided_name: user.name, decided_at: new Date().toISOString() };
+      }
+      await changed('orders');
       const label = { paid: 'Menerima pembayaran', cancelled: 'Membatalkan pesanan', refunded: 'Refund' }[status[1]];
       await record(user, label, `${order.local_app_id} · Rp ${num(order.total_amount).toLocaleString('id-ID')}`);
       return send(res, 200, 'Status diperbarui');
+    }
+    const decision = /^refunds\/(approve|reject)$/.exec(route);
+    if (decision) {
+      const approve = decision[1] === 'approve';
+      const order = decideRefund(user, approve, (await parseBody(req)) || {});
+      await changed('orders');
+      await record(user, approve ? 'Menyetujui refund' : 'Menolak refund', `${order.local_app_id} · Rp ${num(order.total_amount).toLocaleString('id-ID')} · diajukan ${order.refund.by_name}`);
+      return send(res, 200, approve ? 'Refund disetujui' : 'Refund ditolak');
     }
     if (route === 'tables') {
       if (!(await isPro())) throw new HttpError(403, 'QR meja hanya ada di paket Pro');
@@ -684,6 +773,7 @@ async function authorized(req, res, url, route, sessionKey) {
     }
     if (req.method === 'DELETE') {
       if (target === user) throw new HttpError(422, 'Anda tidak bisa menghapus akun sendiri');
+      if (target.role !== 'kasir') requireOwner(user);
       revoke(target.id);
       db.users.splice(db.users.indexOf(target), 1);
       await changed('users');
@@ -720,6 +810,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.ttf': 'font/ttf',
+  '.pdf': 'application/pdf',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
@@ -751,6 +842,13 @@ function serveFile(res, root, relative) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === `${ADMIN_PATH}/api/guide`) return send(res, 200, 'OK', await manageGuide(req));
+    // Pratinjau panduan yang sedang dilihat Owner.
+    const preview = /^\/api\/guide\/(index\.json|hal-\d+\.jpg|custom\.pdf)$/.exec(url.pathname.slice(ADMIN_PATH.length));
+    if (req.method === 'GET' && url.pathname.startsWith(`${ADMIN_PATH}/`) && preview) {
+      await admin.requireSuper(req);
+      return preview[1] === 'custom.pdf' ? serveFile(res, DATA_DIR, 'panduan.pdf') : serveFile(res, GUIDE_DIR, preview[1]);
+    }
     if (url.pathname.startsWith(`${ADMIN_PATH}/api/`)) {
       const body = req.method === 'POST' ? await parseBody(req) : {};
       return send(res, 200, 'OK', await admin.handle(req, url.pathname.slice(`${ADMIN_PATH}/api/`.length), body || {}));

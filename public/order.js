@@ -178,6 +178,7 @@
     for (const id of cart.keys()) if (!data.products.some((p) => p.id === id)) cart.delete(id);
     document.title = `Meja ${data.table_no} — ${data.merchant}`;
     $('merchant').textContent = data.merchant;
+    if (data.logo) $('merchant').prepend(Object.assign(document.createElement('img'), { src: data.logo, alt: '', className: 'order-logo' }));
     $('table').textContent = 'Meja ' + data.table_no;
     $('status').hidden = true;
     $('order-form').hidden = false;

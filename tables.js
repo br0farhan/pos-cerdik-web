@@ -54,6 +54,7 @@ function menu(db, token) {
     .map((p) => ({ id: p.id, category_id: p.category_id, name: p.name, description: p.description, price: p.price, photo: p.photo }));
   return {
     merchant: db.merchant.name,
+    logo: db.merchant.receipt_logo || '',
     table_no: table.number,
     percentages: percentages(db.merchant),
     google_review_url: db.merchant.google_review_url || '',

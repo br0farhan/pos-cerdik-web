@@ -20,3 +20,6 @@
     }
   });
 })();
+
+// Alamat logo toko di server ini (API mengirim alamat lengkap untuk aplikasi HP).
+const storeLogo = (merchant) => (merchant?.receipt_logo ? new URL(merchant.receipt_logo, location.origin).pathname : '');

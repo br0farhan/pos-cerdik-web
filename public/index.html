@@ -47,7 +47,7 @@
 
   <div id="app" hidden>
     <aside id="sidebar">
-      <div class="brand"><img src="img/brand/icon.svg" alt=""><span class="wordmark">cerdik<span class="brand-accent">pos</span></span></div>
+      <div class="brand" id="side-brand"><img src="img/brand/icon.svg" alt=""><span class="wordmark">cerdik<span class="brand-accent">pos</span></span></div>
       <nav>
         <div class="nav-group">
           <p class="menu-title">Penjualan</p>
@@ -65,6 +65,7 @@
           <a href="#produk">Produk</a>
           <a href="#pengguna">Pengguna</a>
           <a href="#pengaturan">Pengaturan</a>
+          <a href="#panduan">Panduan</a>
         </div>
       </nav>
       <p id="who"></p>
@@ -147,7 +148,7 @@
           <label>Nomor meja <input id="table-number" type="number" min="1" max="999" required></label>
           <button class="primary">+ Buat QR</button>
         </form>
-        <p class="hint">Cetak QR lalu tempel di meja. HP pelanggan harus berada di jaringan (Wi-Fi) yang sama dengan server.</p>
+        <p class="hint">Cetak QR lalu tempel di meja. Pelanggan cukup memindai dengan HP yang tersambung internet.</p>
         <div id="tables" class="tables"></div>
       </section>
 
@@ -177,6 +178,7 @@
           </select>
           <button id="export" class="ghost">Unduh CSV</button>
         </div>
+        <div id="refund-queue" class="card refund-queue" hidden></div>
         <div class="card"><div class="table-scroll" id="orders"></div></div>
         <div class="pager"><button id="prev" class="ghost">‹ Sebelumnya</button><span id="page-info"></span><button id="next" class="ghost">Berikutnya ›</button></div>
       </section>
@@ -214,6 +216,7 @@
             <button type="button" role="tab" data-tab="harga" aria-selected="true">Pajak &amp; Service</button>
             <button type="button" role="tab" data-tab="bayar" aria-selected="false">Cara Bayar</button>
             <button type="button" role="tab" data-tab="ulasan" aria-selected="false">Ulasan Google</button>
+            <button type="button" role="tab" data-tab="logo" aria-selected="false">Logo Toko</button>
           </div>
 
           <div class="tab-panel split" data-panel="harga" role="tabpanel">
@@ -274,11 +277,31 @@
             <div class="card stack"><label>Link ulasan Google Maps <input name="google_review_url" type="url" maxlength="500" placeholder="https://g.page/r/…/review"></label></div>
           </div>
 
+          <div class="tab-panel stack" data-panel="logo" role="tabpanel" hidden>
+            <p class="hint">Tampil di menu kasir, struk, laporan PDF, halaman pesan QR meja, dan sampul buku panduan. Paling pas gambar persegi.</p>
+            <div class="card stack">
+              <img id="logo-preview" alt="Logo toko" hidden>
+              <label>Logo toko (PNG/JPG/WEBP, maks 2 MB) <input name="logo_photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              <label class="check"><input name="remove_logo" type="checkbox"> Hapus logo, pakai logo Cerdik Pos</label>
+            </div>
+          </div>
+
           <div class="save-bar">
             <p id="settings-msg" class="error" role="alert"></p>
             <button class="primary">Simpan pengaturan</button>
           </div>
         </form>
+      </section>
+
+      <section id="page-panduan" class="page" hidden>
+        <div class="guide-head">
+          <p class="hint">Cara memakai aplikasi, dengan gambar dan tanda panah.</p>
+          <div class="guide-tools">
+            <a id="guide-open" class="ghost" target="_blank" rel="noopener">Buka layar penuh</a>
+            <a id="guide-download" class="primary" download="Panduan Cerdik Pos.pdf">Unduh PDF</a>
+          </div>
+        </div>
+        <div id="guide-body" class="card"></div>
       </section>
 
       <section id="page-pengguna" class="page" hidden>
@@ -287,17 +310,20 @@
         <div class="card access">
           <h2>Hak akses</h2>
           <div class="table-scroll"><table>
-            <thead><tr><th>Menu</th><th>Owner</th><th>Finance</th><th>Kasir</th></tr></thead>
+            <thead><tr><th>Menu</th><th>Owner</th><th>Leader</th><th>Finance</th><th>Kasir</th></tr></thead>
             <tbody>
-              <tr><td>Kasir di website</td><td>✓</td><td>–</td><td>✓</td></tr>
-              <tr><td>Buat &amp; hapus QR meja (web)</td><td>✓</td><td>–</td><td>✓</td></tr>
-              <tr><td>Dashboard grafik (web)</td><td>✓</td><td>✓</td><td>–</td></tr>
-              <tr><td>Laporan keuangan (web)</td><td>✓</td><td>✓</td><td>–</td></tr>
-              <tr><td>Riwayat transaksi (web)</td><td>✓</td><td>✓</td><td>✓</td></tr>
-              <tr><td>Lihat produk (web)</td><td>✓</td><td>–</td><td>✓</td></tr>
-              <tr><td>Tambah, ubah, hapus produk</td><td>✓</td><td>–</td><td>–</td></tr>
-              <tr><td>Transaksi, bayar, batal, refund (HP &amp; web)</td><td>✓</td><td>–</td><td>✓</td></tr>
-              <tr><td>Kelola pengguna</td><td>✓</td><td>–</td><td>–</td></tr>
+              <tr><td>Kasir di website</td><td>✓</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Buat &amp; hapus QR meja (web)</td><td>✓</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Dashboard grafik (web)</td><td>✓</td><td>✓</td><td>✓</td><td>–</td></tr>
+              <tr><td>Laporan keuangan (web)</td><td>✓</td><td>✓</td><td>✓</td><td>–</td></tr>
+              <tr><td>Riwayat transaksi (web)</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Lihat produk (web)</td><td>✓</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Tambah, ubah, hapus produk</td><td>✓</td><td>✓</td><td>–</td><td>–</td></tr>
+              <tr><td>Transaksi, bayar, batal (HP &amp; web)</td><td>✓</td><td>✓</td><td>–</td><td>✓</td></tr>
+              <tr><td>Refund langsung</td><td>✓</td><td>✓</td><td>–</td><td>–</td></tr>
+              <tr><td>Mengajukan refund</td><td>–</td><td>–</td><td>–</td><td>✓</td></tr>
+              <tr><td>Menyetujui atau menolak refund (web)</td><td>✓</td><td>✓</td><td>✓</td><td>–</td></tr>
+              <tr><td>Kelola pengguna</td><td>✓</td><td>Kasir saja</td><td>–</td><td>–</td></tr>
             </tbody>
           </table></div>
         </div>
@@ -331,7 +357,7 @@
       <h2>Pengguna</h2>
       <label>Nama <input name="name" required maxlength="80" autocomplete="off"></label>
       <label>Nomor telepon (untuk login) <input name="phone" inputmode="numeric" pattern="[0-9]{8,15}" required autocomplete="off"></label>
-      <label>Peran <select name="role"><option value="kasir">Kasir</option><option value="finance">Finance</option><option value="owner">Owner</option></select></label>
+      <label>Peran <select name="role"><option value="kasir">Kasir</option><option value="leader">Leader</option><option value="finance">Finance</option><option value="owner">Owner</option></select></label>
       <label>Password <input name="password" type="password" minlength="8" autocomplete="new-password"></label>
       <label class="check"><input name="is_active" type="checkbox" checked> Akun aktif</label>
       <p class="error" role="alert"></p>
@@ -377,6 +403,7 @@
   <script src="sound.js"></script>
   <script src="report.js"></script>
   <script src="pos.js"></script>
+  <script src="guide.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

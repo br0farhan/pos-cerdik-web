@@ -94,7 +94,7 @@ const Report = (() => {
     const head = html(
       'header',
       { className: 'r-head' },
-      html('img', { src: 'img/brand/icon.svg', alt: '' }),
+      html('img', { src: storeLogo(data.merchant) || 'img/brand/icon.svg', alt: '' }),
       html('div', {}, html('strong', { textContent: data.merchant.name || '' }), html('span', { textContent: data.branch.name || '' }), html('span', { textContent: data.branch.address || '' })),
       html('div', { className: 'r-title' }, html('h2', { textContent: `Laporan Keuangan ${TYPES[type]}` }), html('span', { textContent: range })),
     );

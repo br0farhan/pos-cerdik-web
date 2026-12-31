@@ -1,6 +1,10 @@
 // Izin bawaan per peran. Owner mendapat semua.
 const ROLES = {
   owner: ['Owner', null],
+  leader: ['Leader', [
+    'transaksi.lihat', 'transaksi.buat', 'transaksi.batal', 'transaksi.refund', 'laporan.lihat',
+    'produk.lihat', 'produk.kelola', 'meja.kelola', 'role.kelola_kasir',
+  ]],
   manager: ['Manager', [
     'transaksi.lihat', 'transaksi.buat', 'transaksi.batal', 'transaksi.refund', 'laporan.lihat',
     'produk.lihat', 'produk.kelola', 'meja.kelola', 'role.kelola_kasir',

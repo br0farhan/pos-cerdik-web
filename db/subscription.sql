@@ -27,3 +27,9 @@ INSERT INTO plans (id, name, price_monthly) VALUES ('internal','Internal',0) ON 
 
 -- Peran pengelola: superadmin (penuh) atau admin (hanya tambah toko dan perpanjang).
 ALTER TABLE platform_admins ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'superadmin' CHECK (role IN ('superadmin','admin'));
+
+-- Pengajuan refund Kasir yang menunggu keputusan Owner atau Finance.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund jsonb;
+
+-- Peran Leader untuk toko yang sudah ada (toko baru mendapatkannya lewat db/roles.js).
+INSERT INTO roles (tenant_id, id, key, name) SELECT id, 'role-leader', 'leader', 'Leader' FROM tenants ON CONFLICT DO NOTHING;

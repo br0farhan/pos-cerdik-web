@@ -28,6 +28,7 @@
         <a href="#pembayaran">Pembayaran</a>
         <a href="#harga" class="super-only">Harga &amp; paket</a>
         <a href="#tim" class="super-only">Tim admin</a>
+        <a href="#panduan" class="super-only">Buku panduan</a>
         <a href="#aktivitas">Aktivitas</a>
       </nav>
       <button type="button" class="ghost" data-theme-toggle></button>
@@ -113,6 +114,20 @@
             <p class="error" role="alert"></p>
             <div class="modal-actions"><a href="/" target="_blank" rel="noopener">Lihat landing page</a><button class="primary">Simpan harga</button></div>
           </form>
+        </section>
+      </div>
+
+      <div class="module" data-module="panduan" hidden>
+        <section class="card">
+          <form id="guide-form" class="stack">
+            <h2>Buku panduan Owner</h2>
+            <p class="hint">PDF yang diunggah di sini menggantikan panduan bawaan di semua toko. Logo toko tidak ditempelkan ke PDF unggahan.</p>
+            <p id="guide-status" class="extend-preview"></p>
+            <label>PDF baru (maks 10 MB) <input name="pdf" type="file" accept="application/pdf" required></label>
+            <p class="error" role="alert"></p>
+            <div class="modal-actions"><button type="button" id="guide-remove" class="ghost" hidden>Pakai panduan bawaan</button><button class="primary">Unggah</button></div>
+          </form>
+          <div id="guide-preview" class="guide-preview"></div>
         </section>
       </div>
 

@@ -24,12 +24,14 @@
   let editingUser = null;
   // Menu per peran; server tetap memeriksa hak akses di setiap permintaan.
   const MENUS = {
-    owner: ['dashboard', 'kasir', 'meja', 'transaksi', 'produk', 'laporan', 'pengguna', 'pengaturan'],
+    owner: ['dashboard', 'kasir', 'meja', 'transaksi', 'produk', 'laporan', 'pengguna', 'pengaturan', 'panduan'],
+    leader: ['dashboard', 'kasir', 'meja', 'transaksi', 'produk', 'laporan', 'pengguna', 'panduan'],
     finance: ['dashboard', 'transaksi', 'laporan'],
     kasir: ['kasir', 'meja', 'transaksi', 'produk'],
   };
-  const ROLE_NAMES = { owner: 'Owner', finance: 'Finance', kasir: 'Kasir' };
+  const ROLE_NAMES = { owner: 'Owner', leader: 'Leader', finance: 'Finance', kasir: 'Kasir' };
   const role = () => profile.user.role;
+  const canManage = () => role() === 'owner' || role() === 'leader';
   let events;
   let page = 0;
   let editing = null;
@@ -115,7 +117,7 @@
       ['orders/all', 'data/products?all=1', 'data/categories', 'data/merchant', 'data/branch', 'data/user'].map((path) => api(path)),
     );
     [orders, products, categories, profile] = [allOrders, allProducts, allCategories, { merchant, branch, user }];
-    users = user.role === 'owner' ? await api('users') : [];
+    users = user.role === 'owner' || user.role === 'leader' ? await api('users') : [];
     tables = user.role === 'finance' ? [] : await api('tables');
     announce();
     render();
@@ -342,7 +344,7 @@
 
   const itemsText = (o) => o.details.map((d) => `${d.qty}× ${d.product_snapshot.name}`).join(', ');
 
-  const canSell = () => role() === 'owner' || role() === 'kasir';
+  const canSell = () => canManage() || role() === 'kasir';
 
   function orderActions(order) {
     const button = (label, action) => {
@@ -361,9 +363,65 @@
       }
     };
     const actions = [button('Struk', () => Pos.receipt(order))];
-    if (order.status === 'draft') actions.unshift(button('Bayar', () => Pos.pay(order)), button('Batal', () => stop('cancelled', 'pembatalan')));
-    if (order.status === 'paid') actions.push(button('Refund', () => stop('refunded', 'refund')));
+    if (order.status === 'draft' && canSell()) actions.unshift(button('Bayar', () => Pos.pay(order)), button('Batal', () => stop('cancelled', 'pembatalan')));
+    if (order.status === 'paid' && order.refund?.status === 'pending') {
+      if (canApprove()) actions.push(...decisionButtons(order));
+    } else if (order.status === 'paid' && canSell()) {
+      actions.push(button(canManage() ? 'Refund' : 'Ajukan refund', () => stop('refunded', 'refund')));
+    }
     return html('div', { className: 'actions' }, ...actions);
+  }
+
+  // ---------- Persetujuan refund ----------
+  const canApprove = () => canManage() || role() === 'finance';
+  const pendingRefunds = () => orders.filter((o) => o.status === 'paid' && o.refund?.status === 'pending');
+
+  function decisionButtons(order) {
+    const make = (label, className, run) => {
+      const node = html('button', { type: 'button', className, textContent: label });
+      node.onclick = run;
+      return node;
+    };
+    const decide = async (action, note) => {
+      try {
+        await api('refunds/' + action, { method: 'POST', body: { local_app_id: order.local_app_id, note } });
+        await load();
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+    return [
+      make('Setujui', 'primary small', () => confirm(`Setujui refund ${order.local_app_id} sebesar ${rupiah(order.total_amount)}?`) && decide('approve', '')),
+      make('Tolak', 'ghost small', () => {
+        const note = prompt(`Alasan menolak refund ${order.local_app_id}:`);
+        if (note?.trim()) decide('reject', note);
+      }),
+    ];
+  }
+
+  // Semua pengajuan yang menunggu, apa pun periode yang sedang dipilih.
+  function renderRefundQueue() {
+    const list = canApprove() ? pendingRefunds() : [];
+    $('refund-queue').hidden = !list.length;
+    $('refund-queue').replaceChildren(
+      html('h2', { textContent: `${list.length} refund menunggu persetujuan` }),
+      ...list.map((o) =>
+        html('div', { className: 'refund-row' },
+          html('div', {},
+            html('strong', { textContent: `${o.local_app_id} · ${o.customer_name || '-'} · ${rupiah(o.total_amount)}` }),
+            html('small', { textContent: `${o.refund.by_name}: ${o.refund.reason}` })),
+          html('div', { className: 'actions' }, ...decisionButtons(o))),
+      ),
+    );
+  }
+
+  function statusCell(o) {
+    const wait = o.status === 'paid' && o.refund?.status === 'pending';
+    const rejected = o.status === 'paid' && o.refund?.status === 'rejected';
+    const [name] = STATUS[o.status] || [o.status];
+    const badge = html('span', { className: 'badge ' + (wait ? 'draft' : STATUS[o.status] ? o.status : ''), textContent: wait ? 'Menunggu refund' : name });
+    if (!rejected) return html('td', {}, badge);
+    return html('td', { title: `${o.refund.decided_name}: ${o.refund.note}` }, badge, html('small', { className: 'refund-note', textContent: 'Refund ditolak' }));
   }
 
   // Nama, nomor HP (jika diisi), dan nomor meja.
@@ -459,6 +517,7 @@
   const INTENTS = { cashier: 'Memanggil kasir', qris: 'Bayar via QRIS, cek pembayaran', va: 'Bayar via transfer/VA, cek pembayaran' };
 
   function renderOrders() {
+    renderRefundQueue();
     Pos.render({ products, categories, orders, ...profile });
     const list = filteredOrders();
     const size = 20;
@@ -466,18 +525,17 @@
     page = Math.min(page, pages - 1);
     const head = ['Waktu', 'No. order', 'Pelanggan', 'Jenis', 'Item', 'Pembayaran', 'Status', 'Total'];
     const rows = list.slice(page * size, (page + 1) * size).map((o) => {
-      const [name] = STATUS[o.status] || [o.status];
       const cells = [o.transaction_at.replace('T', ' ').slice(0, 16), o.local_app_id, customerText(o), typeText(o), itemsText(o), o.payment_method || '–'].map((v) => html('td', { textContent: v }));
       cells[4].style.cssText = 'max-width:280px;overflow:hidden;text-overflow:ellipsis';
       cells[4].title = itemsText(o);
-      cells.push(html('td', {}, html('span', { className: 'badge ' + (STATUS[o.status] ? o.status : ''), textContent: name })));
+      cells.push(statusCell(o));
       cells.push(html('td', { className: 'num', textContent: rupiah(o.total_amount) }));
-      if (canSell()) cells.push(html('td', {}, orderActions(o)));
+      if (canSell() || canApprove()) cells.push(html('td', {}, orderActions(o)));
       return html('tr', {}, ...cells);
     });
     $('orders').replaceChildren(
       rows.length
-        ? html('table', {}, html('thead', {}, html('tr', {}, ...[...head, ...(canSell() ? ['Aksi'] : [])].map((h) => html('th', { textContent: h, className: h === 'Total' ? 'num' : '' })))), html('tbody', {}, ...rows))
+        ? html('table', {}, html('thead', {}, html('tr', {}, ...[...head, ...(canSell() || canApprove() ? ['Aksi'] : [])].map((h) => html('th', { textContent: h, className: h === 'Total' ? 'num' : '' })))), html('tbody', {}, ...rows))
         : html('p', { className: 'empty', textContent: 'Tidak ada transaksi.' }),
     );
     $('page-info').textContent = `Halaman ${page + 1} dari ${pages} · ${count(list.length)} transaksi`;
@@ -521,7 +579,7 @@
           { className: 'product' + (p.is_active ? '' : ' inactive') },
           image,
           html('div', { className: 'body' }, html('strong', { textContent: p.name }), html('small', { textContent: p.category.name + (p.is_active ? '' : ' · disembunyikan') }), html('span', { textContent: rupiah(p.price) })),
-          ...(role() === 'owner' ? [html('div', { className: 'actions' }, edit, remove)] : []),
+          ...(canManage() ? [html('div', { className: 'actions' }, edit, remove)] : []),
         );
       }),
     );
@@ -658,6 +716,8 @@
     editingUser = user;
     const form = $('user-form');
     form.reset();
+    // Leader hanya boleh membuat dan mengubah akun Kasir.
+    for (const option of form.elements.role.options) option.hidden = option.disabled = role() !== 'owner' && option.value !== 'kasir';
     form.querySelector('.error').textContent = '';
     form.querySelector('h2').textContent = user ? 'Ubah pengguna' : 'Tambah pengguna';
     form.password.required = !user;
@@ -709,6 +769,10 @@
     form.pay_va.checked = Boolean(pay.va?.enabled);
     form.remove_qris.checked = false;
     form.qris_photo.value = '';
+    form.remove_logo.checked = false;
+    form.logo_photo.value = '';
+    $('logo-preview').hidden = !m.receipt_logo;
+    if (m.receipt_logo) $('logo-preview').src = storeLogo(m);
     $('qris-preview').hidden = !pay.qris?.image;
     if (pay.qris?.image) $('qris-preview').src = pay.qris.image;
     vaRows = (pay.va?.accounts || []).map((a) => ({ ...a }));
@@ -774,6 +838,7 @@
     msg.textContent = '';
     try {
       const file = form.qris_photo.files[0];
+      const logo = form.logo_photo.files[0];
       await api('data/merchant', {
         method: 'PUT',
         body: {
@@ -783,6 +848,8 @@
           remove_qris: form.remove_qris.checked,
           va_accounts: vaRows,
           ...(file && { qris_photo_data: await readFile(file) }),
+          remove_logo: form.remove_logo.checked,
+          ...(logo && { logo_data: await readFile(logo) }),
           tax_feature: form.tax_feature.checked,
           tax_percentage: form.tax_percentage.value,
           service_feature: form.service_feature.checked,
@@ -800,19 +867,37 @@
   });
 
   // ---------- Navigasi & render ----------
-  const PAGES = { kasir: 'Kasir', dashboard: 'Dashboard', meja: 'QR Meja', transaksi: 'Transaksi', produk: 'Produk', laporan: 'Laporan', pengguna: 'Pengguna', pengaturan: 'Pengaturan' };
+  const PAGES = { kasir: 'Kasir', dashboard: 'Dashboard', meja: 'QR Meja', transaksi: 'Transaksi', produk: 'Produk', laporan: 'Laporan', pengguna: 'Pengguna', pengaturan: 'Pengaturan', panduan: 'Panduan' };
   const allowed = () => (MENUS[role()] || []).filter((page) => plan === 'pro' || (page !== 'meja' && page !== 'laporan'));
   const current = () => (allowed().includes(location.hash.slice(1)) ? location.hash.slice(1) : allowed()[0]);
+
+  // Toko yang punya logo sendiri memakai logo dan namanya di menu samping.
+  function renderBrand() {
+    const m = profile?.merchant;
+    const own = Boolean(m?.receipt_logo);
+    const box = $('side-brand');
+    box.classList.toggle('own', own);
+    box.querySelector('img').src = own ? storeLogo(m) : 'img/brand/icon.svg';
+    const name = box.querySelector('span');
+    if (own) name.replaceChildren(html('b', { textContent: m.name }), html('small', { textContent: 'cerdikpos' }));
+    else name.replaceChildren('cerdik', html('span', { className: 'brand-accent', textContent: 'pos' }));
+  }
 
   function render() {
     const name = current();
     if (!name) return;
+    renderBrand();
+    // Jumlah pengajuan refund terlihat di menu Transaksi.
+    const waiting = canApprove() ? pendingRefunds().length : 0;
+    const link = document.querySelector('nav a[href="#transaksi"]');
+    if (waiting) link.dataset.badge = waiting;
+    else delete link.dataset.badge;
     for (const link of document.querySelectorAll('nav a')) link.hidden = !allowed().includes(link.hash.slice(1));
     // Judul kelompok ikut hilang jika peran ini tidak punya menu di dalamnya.
     for (const group of document.querySelectorAll('.nav-group')) group.hidden = [...group.querySelectorAll('a')].every((a) => a.hidden);
     $('who').replaceChildren(html('strong', { textContent: profile.user.name }), html('span', { textContent: ROLE_NAMES[role()] }));
     tick(); // nama pengguna langsung muncul di sapaan
-    for (const id of ['add-product', 'add-category']) $(id).hidden = role() !== 'owner';
+    for (const id of ['add-product', 'add-category']) $(id).hidden = !canManage();
     $('sound').hidden = !canSell();
     for (const key of Object.keys(PAGES)) $('page-' + key).hidden = key !== name;
     for (const link of document.querySelectorAll('nav a')) link.classList.toggle('active', link.hash === '#' + name);
@@ -830,7 +915,8 @@
     else if (name === 'produk') renderProducts();
     else if (name === 'laporan') Report.render({ orders, ...profile });
     else if (name === 'pengaturan') renderSettings();
-    else renderUsers();
+    else if (name === 'panduan') Guide.render(token, profile.merchant);
+    else if (name === 'pengguna') renderUsers();
   }
 
   addEventListener('hashchange', () => {

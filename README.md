@@ -92,5 +92,13 @@ Untuk mengulang dari awal: hentikan server, `dropdb pos_cerdik`, lalu `npm run m
 
 ## Batasan
 
-Dirancang untuk demo di jaringan lokal: HTTP tanpa enkripsi, satu cabang per toko, izin masih per peran tetap (Owner, Finance, Kasir).
+Dirancang untuk demo di jaringan lokal: HTTP tanpa enkripsi, satu cabang per toko, izin masih per peran tetap (Owner, Leader, Finance, Kasir).
+Leader seperti Owner tanpa Pengaturan dan hanya mengelola akun Kasir. Refund Kasir menunggu persetujuan Owner, Leader, atau Finance.
 Jangan dibuka ke internet publik. Untuk produksi perlu HTTPS.
+
+## Buku panduan Owner dan logo toko
+
+- Menu **Panduan** (khusus Owner) menampilkan halaman bergambar di `guide/`; tombol **Unduh PDF** menyusunnya di browser dengan logo toko.
+- Isi panduan ada di `tools/panduan/content.js`. Setelah mengubah isi atau tampilan aplikasi: `node tools/panduan/build.js` (Mac dengan Chrome dan PostgreSQL), lalu deploy folder `guide/`.
+- Super Admin bisa mengunggah PDF sendiri (menu **Buku panduan**, maks 10 MB); tersimpan di `DATA_DIR/panduan.pdf`.
+- Owner memasang logo toko di **Pengaturan → Logo Toko**.

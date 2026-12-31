@@ -29,3 +29,27 @@ if ('IntersectionObserver' in window) {
 }
 
 document.getElementById('year').textContent = new Date().getFullYear();
+
+// Klik alamat email menyalinnya; tidak semua perangkat punya aplikasi email.
+document.addEventListener('click', (event) => {
+  const link = event.target.closest('a[href^="mailto:"]');
+  if (!link) return;
+  event.preventDefault();
+  const email = decodeURIComponent(link.getAttribute('href').slice(7).split('?')[0]);
+  const done = () => {
+    link.classList.add('copied');
+    setTimeout(() => link.classList.remove('copied'), 1800);
+  };
+  // Cara lama untuk halaman tanpa HTTPS, mis. dibuka lewat IP di Wi-Fi lokal.
+  const fallback = () => {
+    const box = Object.assign(document.createElement('textarea'), { value: email });
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand('copy');
+    box.remove();
+    if (ok) done();
+    else prompt('Salin alamat email:', email);
+  };
+  if (navigator.clipboard) navigator.clipboard.writeText(email).then(done, fallback);
+  else fallback();
+});
